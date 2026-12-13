@@ -1,0 +1,4506 @@
+From 0326f9aaf495362e59c2f0157f268e0bd1298ba0 Mon Sep 17 00:00:00 2001
+From: Codex <codex@local.invalid>
+Date: Sun, 13 Dec 2026 23:57:48 +0300
+Subject: [PATCH 1/2] Revive Circle Jump for Ubuntu Touch 24.04
+
+---
+ .gitignore                            |    3 +
+ .gitlab-ci.yml                        |   54 +-
+ README.md                             |   23 +-
+ circle_jump.pck                       |  Bin 1905776 -> 0 bytes
+ circle_jump/Main.gd                   |  222 ++--
+ circle_jump/Main.tscn                 |   18 +-
+ circle_jump/UI/AboutScreen.tscn       |    8 +-
+ circle_jump/UI/Background.tscn        |   37 +-
+ circle_jump/UI/BaseScreen.gd          |   22 +-
+ circle_jump/UI/EnterNameScreen.gd     |   96 +-
+ circle_jump/UI/EnterNameScreen.tscn   |   27 +-
+ circle_jump/UI/GameOverScreen.tscn    |  112 +-
+ circle_jump/UI/HUD.gd                 |   60 +-
+ circle_jump/UI/HUD.tscn               |   55 +-
+ circle_jump/UI/MenuButton.tres        |   13 +
+ circle_jump/UI/Screens.gd             |  132 +-
+ circle_jump/UI/SettingsScreen.tscn    |   95 +-
+ circle_jump/UI/TitleScreen.tscn       |  124 +-
+ circle_jump/admob-lib/admob.gd        |  175 ---
+ circle_jump/admob-lib/icon.png        |  Bin 656 -> 0 bytes
+ circle_jump/admob-lib/icon.png.import |   34 -
+ circle_jump/export_presets.cfg        |   22 +
+ circle_jump/objects/Circle.gd         |  140 +--
+ circle_jump/objects/Circle.tscn       |    3 +
+ circle_jump/objects/Jumper.gd         |   62 +-
+ circle_jump/objects/Jumper.tscn       |    3 +-
+ circle_jump/project.godot             |   25 +-
+ circle_jump/settings.gd               |  186 +--
+ click/circlejump.apparmor             |    5 +-
+ click/circlejump.desktop              |    5 +-
+ click/licenses/GODOT-COPYRIGHT.txt    | 1660 +++++++++++++++++++++++++
+ click/licenses/GODOT-LICENSE.txt      |   20 +
+ click/manifest.json                   |    6 +-
+ click/start-circle-jump               |    8 +
+ clickable.yaml                        |   29 +-
+ scripts/build-game.sh                 |   68 +
+ 36 files changed, 2590 insertions(+), 962 deletions(-)
+
+diff --git a/.gitignore b/.gitignore
+index 68f331a..be0b01f 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,3 +1,6 @@
+ /build/
+ /.clickable/
+ /circle_jump/.import
++/.godot-build-cache/
++/circle_jump/.mono/
++/circle_jump/export/
+diff --git a/.gitlab-ci.yml b/.gitlab-ci.yml
+index 8b2bf85..783793b 100644
+--- a/.gitlab-ci.yml
++++ b/.gitlab-ci.yml
+@@ -1,44 +1,20 @@
+----
+-###############################################################################
+-# Define all YAML node anchors
+-###############################################################################
+-.node_anchors:
+-  # `stage`
+-  stage_build: &stage_build 'build'
+-  # `image`
+-  image_clickable_amd64: &image_clickable_amd64 'clickable/ci-20.04-amd64:8.0.0'
+-  image_clickable_arm64: &image_clickable_arm64 'clickable/ci-20.04-arm64:8.0.0'
+-  image_clickable_armhf: &image_clickable_armhf 'clickable/ci-20.04-armhf:8.0.0'
+-
+-###############################################################################
+-# Define stages
+-###############################################################################
+ stages:
+-  - *stage_build
++  - build
+ 
+-###############################################################################
+-# Define `build` template
+-###############################################################################
+-.build_click:
+-  stage: *stage_build
++build-click:
++  stage: build
++  image: clickable/ci-ut24.04-1.x-${CLICKABLE_ARCH}:8.10.0
++  parallel:
++    matrix:
++      - CLICKABLE_ARCH: [arm64, amd64]
++  variables:
++    CIRCLE_JUMP_GODOT_CACHE: ${CI_PROJECT_DIR}/.godot-build-cache
++  cache:
++    key: godot-3.6.2
++    paths:
++      - .godot-build-cache/
+   script:
+-    - 'clickable build'
++    - clickable build --arch "$CLICKABLE_ARCH"
+   artifacts:
+-    expire_in: '1 week'
+     paths:
+-      - 'build/*/app/*.click'
+-
+-###############################################################################
+-# `build` stage: build clicks for `armhf`, `arm64` & `amd64`
+-###############################################################################
+-focal_armhf_click:
+-  extends: '.build_click'
+-  image: *image_clickable_armhf
+-
+-focal_arm64_click:
+-  extends: '.build_click'
+-  image: *image_clickable_arm64
+-
+-focal_amd64_click:
+-  extends: '.build_click'
+-  image: *image_clickable_amd64
++      - build/*/app/*.click
+diff --git a/README.md b/README.md
+index f6334df..22da0ab 100644
+--- a/README.md
++++ b/README.md
+@@ -1,9 +1,22 @@
+ # Circle Jump for Ubuntu Touch
+ 
+-Find [upstream project here](https://github.com/kidscancode/circle_jump).
++Circle Jump is a one-touch arcade game by [KidsCanCode](https://github.com/kidscancode/circle_jump), with an Ubuntu Touch port by Abdurrahmaan Iqbal and contributors. Time your jumps to land on the next ring. Quick landings raise the score multiplier. Complete an orbit and the multiplier returns to 1×. Rings with a countdown end the run after three laps.
+ 
+-`circle_jump.pck` was built using Godot v3.2.1.
+-PCKs made using newer versions of Godot may fail to run.
++Version 2.1.0 uses Godot 3.6.2 in GLES2 mode and launches through Lomiri's XWayland integration. It targets the Ubuntu Touch 24.04-1.x Click framework and the 24.04-2.x series. Use 24.04-1.3 or later on the 1.x series for the X11 application launch improvements. The ARM64 build was installed and tested on an Ubuntu Touch 24.04-2.x PDK image. [UBports 24.04-1.3 release notes](https://ubports.com/blog/ubports-news-1/ubuntu-touch-24-04-1-3-release-and-updates-on-ubuntu-touch-24-04-2-0-3996) · [24.04-2.x app compatibility](https://forums.ubports.com/topic/12474/changes-in-ubuntu-touch-24.04-2.0-for-app-developers)
+ 
+-Use [Clickable Documentation](https://clickable-ut.dev/) to build the click
+-package.
++## Build a Click
++
++Install [Clickable](https://clickable-ut.dev/) 8.10 or later on a Linux build host. From the repository root, build for your target architecture.
++
++```sh
++clickable build --arch arm64
++clickable build --arch amd64
++```
++
++Find the packages under `build/*/app/`. Run `clickable install --arch arm64` with an ARM64 phone or emulator connected through ADB. For a desktop preview, open `circle_jump/project.godot` in Godot 3.6.2. Click, tap or press Space to jump. Pause from the game screen or with Escape.
++
++The first package build downloads the Godot editor and release templates from the official Godot release, verifies their SHA-512 digests and exports the game pack from source. Set `CIRCLE_JUMP_GODOT_CACHE` to a directory inside the checkout to reuse downloads across clean builds and architectures.
++
++## Saved scores and settings
++
++The package keeps the original application ID. On Ubuntu Touch, saved games use `~/.local/share/circlejump.abmyii/` so they can be written under Click confinement. If you have an older `highscores.save` or `settings.save` backup, copy it into that directory while the game is closed. Standalone installations also look for saves in the original Godot project data directory.
+diff --git a/circle_jump.pck b/circle_jump.pck
+deleted file mode 100644
+index b19a29f..0000000
+Binary files a/circle_jump.pck and /dev/null differ
+diff --git a/circle_jump/Main.gd b/circle_jump/Main.gd
+index 6b9df08..741371d 100644
+--- a/circle_jump/Main.gd
++++ b/circle_jump/Main.gd
+@@ -1,154 +1,128 @@
+ extends Node
+ 
+-var Circle = preload("res://objects/Circle.tscn")
+-var Jumper = preload("res://objects/Jumper.tscn")
++const CIRCLE = preload("res://objects/Circle.tscn")
++const JUMPER = preload("res://objects/Jumper.tscn")
+ 
+ var player
+-var score = 0 setget set_score
+-var num_circles = 0
++var score = 0
+ var highscores = []
+-var new_highscore = false
+-var level = 0
+-var bonus = 0 setget set_bonus
+-
+-onready var admob = $Admob
+-
+-# https://godotengine.org/qa/57721/how-do-you-sort-an-array-of-dictionaries?show=57728#a57728
+-class ScoreSorter:
+-	static func sort(a, b):
+-		if a.score > b.score:
+-			return true
+-		return false
++var level = 1
++var bonus = 1
++var num_circles = 0
++var active_run = false
++var playing_music = false
+ 
+ func _ready():
+-	settings.admob = admob
+-	admob.load_banner()
+-	admob.load_interstitial()
+ 	randomize()
+-	load_score()
++	highscores = settings.load_scores()
++	settings.connect("theme_changed", self, "_apply_theme")
++	_apply_theme()
+ 	$HUD.hide()
+-	$Background/ColorRect.color = settings.theme["background"]
+-	
++	$Screens.update_best(best_score())
++
++func _apply_theme():
++	$Background/ColorRect.material.set_shader_param("base", settings.theme.background)
++	$Background/ColorRect.material.set_shader_param("accent", settings.theme.circle_static)
++	$Screens.apply_theme(settings.theme.circle_static)
++
++func best_score():
++	return highscores[0].score if not highscores.empty() else 0
++
+ func new_game():
+-	new_highscore = false
+-	admob.hide_banner()
+-	self.score = 0
+-	self.bonus = 0
++	if active_run:
++		return
++	active_run = true
++	OS.low_processor_usage_mode = false
++	score = 0
++	bonus = 1
+ 	num_circles = 0
+ 	level = 1
+-	$HUD.update_score(score, 0)
+-	$Camera2D.position = $StartPosition.position
+-	player = Jumper.instance()
+-	player.position = $StartPosition.position
++	var start = $StartPosition.position
++	$Camera2D.position = start
++	$Camera2D.reset_smoothing()
++	player = JUMPER.instance()
++	player.position = start + Vector2.UP * 120
+ 	add_child(player)
+ 	player.connect("captured", self, "_on_Jumper_captured")
+ 	player.connect("died", self, "_on_Jumper_died")
+-	spawn_circle($StartPosition.position)
++	var first = spawn_circle(start)
++	player.target = first
++	first.capture(player)
++	spawn_next_circle()
++	$HUD.reset_score()
++	$HUD.update_bonus(bonus)
+ 	$HUD.show()
+-	$HUD.show_message("Go!")
+ 	if settings.enable_music:
+-		$Music.volume_db = 0
+ 		$Music.play()
+-	
+-func spawn_circle(_position=null):
+-	var c = Circle.instance()
+-	if !_position:
+-		var x = rand_range(-150, 150)
+-		var y = rand_range(-500, -400)
+-		_position = player.target.position + Vector2(x, y)
+-	add_child(c)
+-	c.connect("full_orbit", self, "set_bonus", [1])
+-	c.init(_position, level)
+-	
++		playing_music = true
++
++func spawn_circle(at_position):
++	var circle = CIRCLE.instance()
++	add_child(circle)
++	circle.connect("full_orbit", self, "reset_bonus")
++	circle.init(at_position, level)
++	return circle
++
++func spawn_next_circle():
++	if active_run and is_instance_valid(player) and is_instance_valid(player.target):
++		var offset = Vector2(rand_range(-150, 150), rand_range(-500, -400))
++		spawn_circle(player.target.position + offset)
++
+ func _on_Jumper_captured(object):
++	if not active_run:
++		return
+ 	$Camera2D.position = object.position
+ 	object.capture(player)
+-	call_deferred("spawn_circle")
+-	self.score += 1 * bonus
+-	self.bonus += 1
++	var old_score = score
++	score += bonus
++	bonus += 1
+ 	num_circles += 1
+-	if num_circles > 0 and num_circles % settings.circles_per_level == 0:
++	$HUD.update_score(old_score, score)
++	$HUD.update_bonus(bonus)
++	if num_circles % settings.circles_per_level == 0:
+ 		level += 1
+-		$HUD.show_message("Level %s" % str(level))
+-
+-func set_score(value):
+-	$HUD.update_score(score, value)
+-	score = value
+-	if score and (highscores.empty() or score > highscores[0].score) and !new_highscore:
+-		$HUD.show_message("New\nRecord!")
+-		new_highscore = true
++		$HUD.show_message(tr("Level %s") % level)
++	elif old_score <= best_score() and score > best_score():
++		$HUD.show_message(tr("New record!"))
++	call_deferred("spawn_next_circle")
+ 
+ func _on_Jumper_died():
++	active_run = false
++	OS.low_processor_usage_mode = true
+ 	get_tree().call_group("circles", "implode")
+-	
+-	if score and (len(highscores) < 10 or score > highscores[-1].score):
+-		$Screens.enter_name()
+-	else:
+-		$Screens.game_over(null)
+-	
+ 	$HUD.hide()
+-	if settings.enable_music:
+-		fade_music()
+-	yield(get_tree().create_timer(1.0), "timeout")
+-	if settings.enable_ads:
+-		if randf() < settings.interstitial_rate:
+-			admob.show_interstitial()
+-		else:
+-			admob.show_banner()
+-
+-func load_score():
+-	var f = File.new()
+-	if f.file_exists(settings.score_file):
+-		f.open(settings.score_file, File.READ)
+-		highscores = f.get_var()
+-		f.close()
+-	highscores.sort_custom(ScoreSorter, "sort")
+-
+-func save_score():
+-	highscores.sort_custom(ScoreSorter, "sort")
+-	if len(highscores) >= 10:
+-		highscores = highscores.slice(0, 9)
+-		
+-	var f = File.new()
+-	f.open(settings.score_file, File.WRITE)
+-	f.store_var(highscores)
+-	f.close()
+-
+-func fade_music():
+-	$MusicFade.interpolate_property($Music, "volume_db",
+-			0, -50, 1.0, Tween.TRANS_SINE, Tween.EASE_IN)
+-	$MusicFade.start()
+-	yield($MusicFade, "tween_all_completed")
+ 	$Music.stop()
+-
+-func set_bonus(value):
+-	bonus = value
++	playing_music = false
++	if score > 0 and (highscores.size() < settings.MAX_SCORES or score > highscores[-1].score):
++		$Screens.enter_name()
++	else:
++		$Screens.game_over(-1)
++
++func record_score(player_name):
++	var entry = {"name": player_name, "score": score}
++	highscores.append(entry)
++	settings.sort_scores(highscores)
++	settings.save_scores(highscores)
++	$Screens.update_best(best_score())
++	$Screens.game_over(highscores.find(entry))
++
++func reset_bonus():
++	bonus = 1
+ 	$HUD.update_bonus(bonus)
+-	
+-#func _notification(what):
+-#	if what == MainLoop.NOTIFICATION_WM_GO_BACK_REQUEST:
+-#		print("go back")
+-#	if what == MainLoop.NOTIFICATION_WM_FOCUS_OUT:
+-#		print("focus out")
+-#	if what == MainLoop.NOTIFICATION_WM_FOCUS_IN:
+-#		print("focus in")
+-
+-
+-func _on_Admob_banner_failed_to_load(error_code):
+-	print("Banner failed to load: Error code " + str(error_code) + "\n")
+-
+-
+-func _on_Admob_banner_loaded():
+-	print("Banner loaded\n")
+-
+-
+-func _on_Admob_interstitial_closed():
+-	print("Interstitial closed\n")
+-
+-
+-func _on_Admob_interstitial_failed_to_load(error_code):
+-	print("Interstitial failed to load: Error code " + str(error_code) + "\n")
+-
+ 
+-func _on_Admob_interstitial_loaded():
+-	print("Interstitial loaded\n")
++func pause_game():
++	if active_run and not get_tree().paused:
++		get_tree().paused = true
++		OS.low_processor_usage_mode = true
++		$HUD.set_paused(true)
++		$Music.stream_paused = playing_music
++
++func resume_game():
++	get_tree().paused = false
++	OS.low_processor_usage_mode = false
++	$HUD.set_paused(false)
++	$Music.stream_paused = false
++
++func _notification(what):
++	if what == MainLoop.NOTIFICATION_WM_FOCUS_OUT:
++		pause_game()
+diff --git a/circle_jump/Main.tscn b/circle_jump/Main.tscn
+index 223d457..dfdb5f9 100644
+--- a/circle_jump/Main.tscn
++++ b/circle_jump/Main.tscn
+@@ -1,11 +1,10 @@
+-[gd_scene load_steps=7 format=2]
++[gd_scene load_steps=6 format=2]
+ 
+ [ext_resource path="res://Main.gd" type="Script" id=1]
+ [ext_resource path="res://UI/Screens.tscn" type="PackedScene" id=2]
+ [ext_resource path="res://UI/HUD.tscn" type="PackedScene" id=3]
+ [ext_resource path="res://assets/audio/Music_Light-Puzzles.ogg" type="AudioStream" id=4]
+ [ext_resource path="res://UI/Background.tscn" type="PackedScene" id=5]
+-[ext_resource path="res://admob-lib/admob.gd" type="Script" id=6]
+ 
+ [node name="Main" type="Node"]
+ script = ExtResource( 1 )
+@@ -29,17 +28,6 @@ stream = ExtResource( 4 )
+ 
+ [node name="Background" parent="." instance=ExtResource( 5 )]
+ 
+-[node name="MusicFade" type="Tween" parent="."]
+-
+-[node name="Admob" type="Node" parent="."]
+-script = ExtResource( 6 )
+-is_real = false
+-banner_on_top = false
+-child_directed = true
+-
+ [connection signal="start_game" from="Screens" to="." method="new_game"]
+-[connection signal="banner_failed_to_load" from="Admob" to="." method="_on_Admob_banner_failed_to_load"]
+-[connection signal="banner_loaded" from="Admob" to="." method="_on_Admob_banner_loaded"]
+-[connection signal="interstitial_closed" from="Admob" to="." method="_on_Admob_interstitial_closed"]
+-[connection signal="interstitial_failed_to_load" from="Admob" to="." method="_on_Admob_interstitial_failed_to_load"]
+-[connection signal="interstitial_loaded" from="Admob" to="." method="_on_Admob_interstitial_loaded"]
++[connection signal="pause_requested" from="HUD" to="." method="pause_game"]
++[connection signal="resume_requested" from="HUD" to="." method="resume_game"]
+diff --git a/circle_jump/UI/AboutScreen.tscn b/circle_jump/UI/AboutScreen.tscn
+index 2e2b05e..2046148 100644
+--- a/circle_jump/UI/AboutScreen.tscn
++++ b/circle_jump/UI/AboutScreen.tscn
+@@ -46,11 +46,9 @@ custom_styles/focus = SubResource( 1 )
+ custom_styles/normal = SubResource( 2 )
+ custom_fonts/normal_font = SubResource( 3 )
+ bbcode_enabled = true
+-bbcode_text = "[center][u]Circle Jump[/u]
++bbcode_text = "[center][b]Circle Jump[/b][/center]
+ 
+-[img]res://assets/images/godot_logo.png[/img][/center]
+-
+-Circle Jump is an open source tutorial game made with the Godot Game Engine. You can find the tutorial and the game's source code here:
++An open-source arcade game by KidsCanCode. This edition continues the Ubuntu Touch port by Abdurrahmaan Iqbal and contributors.
+ 
+ [url=https://github.com/kidscancode/circle_jump]Circle Jump Source[/url]
+ 
+@@ -61,7 +59,7 @@ text = "Circle Jump
+ 
+ 
+ 
+-Circle Jump is an open source tutorial game made with the Godot Game Engine. You can find the tutorial and the game's source code here:
++An open-source arcade game by KidsCanCode. This edition continues the Ubuntu Touch port by Abdurrahmaan Iqbal and contributors.
+ 
+ Circle Jump Source
+ 
+diff --git a/circle_jump/UI/Background.tscn b/circle_jump/UI/Background.tscn
+index 86dc2c7..4021bae 100644
+--- a/circle_jump/UI/Background.tscn
++++ b/circle_jump/UI/Background.tscn
+@@ -1,31 +1,24 @@
+-[gd_scene load_steps=2 format=2]
++[gd_scene load_steps=3 format=2]
+ 
+-[ext_resource path="res://assets/images/circle_1.png" type="Texture" id=1]
++[sub_resource type="Shader" id=1]
++code = "shader_type canvas_item;
++render_mode unshaded;
++uniform vec4 base : hint_color = vec4(0.07, 0.07, 0.15, 1.0);
++uniform vec4 accent : hint_color = vec4(0.0, 1.0, 0.57, 1.0);
++void fragment() {
++	vec2 point = (UV - vec2(0.5, 0.28)) * vec2(1.0, 1.25);
++	float glow = 1.0 - smoothstep(0.0, 0.9, length(point));
++	COLOR = vec4(mix(base.rgb, accent.rgb, glow * 0.13), 1.0);
++}"
++
++[sub_resource type="ShaderMaterial" id=2]
++shader = SubResource( 1 )
+ 
+ [node name="Background" type="CanvasLayer"]
+ layer = -1
+ 
+ [node name="ColorRect" type="ColorRect" parent="."]
++material = SubResource( 2 )
+ anchor_right = 1.0
+ anchor_bottom = 1.0
+ mouse_filter = 2
+-color = Color( 0.3, 0.33, 0.37, 1 )
+-
+-[node name="CPUParticles2D" type="CPUParticles2D" parent="."]
+-modulate = Color( 1, 1, 1, 0.396078 )
+-position = Vector2( 240, -100 )
+-rotation = 1.5708
+-amount = 4
+-lifetime = 20.0
+-preprocess = 20.0
+-texture = ExtResource( 1 )
+-emission_shape = 2
+-emission_rect_extents = Vector2( 1, 240 )
+-spread = 0.0
+-gravity = Vector2( 0, 0 )
+-initial_velocity = 50.0
+-initial_velocity_random = 0.6
+-scale_amount = 0.2
+-scale_amount_random = 0.2
+-hue_variation = 0.5
+-hue_variation_random = 1.0
+diff --git a/circle_jump/UI/BaseScreen.gd b/circle_jump/UI/BaseScreen.gd
+index 85ae29c..9ca7046 100644
+--- a/circle_jump/UI/BaseScreen.gd
++++ b/circle_jump/UI/BaseScreen.gd
+@@ -1,18 +1,22 @@
+ extends CanvasLayer
+ 
+ onready var tween = $Tween
++onready var content = $MarginContainer
++
++func _ready():
++	content.hide()
+ 
+ func appear():
+-	get_tree().call_group("buttons", "set_disabled", false)
+-	tween.interpolate_property(self, "offset:x", 500, 0,
+-						0.5, Tween.TRANS_BACK, Tween.EASE_IN_OUT)
++	offset.x = 28
++	content.modulate.a = 0.0
++	content.show()
++	tween.interpolate_property(self, "offset:x", 28, 0,
++			0.19, Tween.TRANS_QUAD, Tween.EASE_OUT)
++	tween.interpolate_property(content, "modulate:a", 0.0, 1.0, 0.19)
+ 	tween.start()
+-	
++
+ func disappear():
+-	get_tree().call_group("buttons", "set_disabled", true)
+-	tween.interpolate_property(self, "offset:x", 0, 500,
+-						0.5, Tween.TRANS_BACK, Tween.EASE_IN_OUT)
+-	tween.start()
++	content.hide()
+ 
+ func _on_TextEdit_meta_clicked(meta):
+-	OS.shell_open(meta)
++	OS.shell_open(str(meta))
+diff --git a/circle_jump/UI/EnterNameScreen.gd b/circle_jump/UI/EnterNameScreen.gd
+index 09b1804..fc9622e 100644
+--- a/circle_jump/UI/EnterNameScreen.gd
++++ b/circle_jump/UI/EnterNameScreen.gd
+@@ -1,55 +1,57 @@
+ extends "res://UI/BaseScreen.gd"
+ 
+ var caps = true
+-var buttons = []
++var letter_buttons = []
++onready var name_field = $MarginContainer/VBoxContainer/Keys/LineEdit
+ 
+-func ButtonPressed(button):
+-	var lineEdit = $MarginContainer/VBoxContainer/Keys/LineEdit
+-	if button.text == '←':
+-		lineEdit.text = lineEdit.text.substr(0, len(lineEdit.text)-1)
+-	elif button.text == 'CAPS':
+-		caps = false if caps else true
+-		
+-		for _button in buttons:
+-			var text = _button.text
+-			if len(text) == 1:
+-				_button.text = text.to_upper() if caps else text.to_lower()
+-	elif len(lineEdit.text) < lineEdit.max_length:
+-		lineEdit.text += button.text
++func reset_name():
++	name_field.text = ""
++	name_field.caret_position = 0
++	$MarginContainer/VBoxContainer/VBoxContainer2/CenterContainer/Next.disabled = false
+ 
+-func next():
+-	var lineEdit = $MarginContainer/VBoxContainer/Keys/LineEdit
+-	var score_data = {'name': lineEdit.text, 'score': $"/root/Main".score}
+-	$"/root/Main".highscores.append(score_data)
+-	$"/root/Main".save_score()
+-	$"/root/Main/Screens".game_over($"/root/Main".highscores.find(score_data))
++func key_pressed(key):
++	var value = name_field.text
++	if key == "DEL":
++		name_field.text = value.substr(0, max(0, value.length() - 1))
++	elif key == "CAPS":
++		caps = not caps
++		for button in letter_buttons:
++			button.text = button.text.to_upper() if caps else button.text.to_lower()
++	elif value.length() < name_field.max_length:
++		name_field.text += key.to_upper() if caps else key
++	name_field.caret_position = name_field.text.length()
+ 
+-func _ready():
+-	var label = $MarginContainer/VBoxContainer/Label
+-	var row1 = $MarginContainer/VBoxContainer/Keys/row1
+-	var row2 = $MarginContainer/VBoxContainer/Keys/row2
+-	var row3 = $MarginContainer/VBoxContainer/Keys/row3
+-	var row4 = $MarginContainer/VBoxContainer/Keys/row4
+-	var nextButton = $MarginContainer/VBoxContainer/VBoxContainer2/CenterContainer/Next
+-
+-	var font = label.get_font("font").duplicate()
+-	font.size = 15
++func next(_text = ""):
++	var next_button = $MarginContainer/VBoxContainer/VBoxContainer2/CenterContainer/Next
++	if next_button.disabled:
++		return
++	next_button.disabled = true
++	var player_name = name_field.text.strip_edges()
++	get_parent().get_parent().record_score(player_name if not player_name.empty() else tr("Player"))
+ 
+-	for row in [
+-			['123456789←', row1],
+-			['abcdefghijklm', row2],
+-			['nopqrstuvwxyz', row3],
+-			[['CAPS'], row4]
+-		]:
++func _ready():
++	var layout = $MarginContainer/VBoxContainer
++	var rows = [
++		["1234567890", layout.get_node("Keys/row1")],
++		["qwertyuiop", layout.get_node("Keys/row2")],
++		["asdfghjkl", layout.get_node("Keys/row3")],
++		["zxcvbnm", layout.get_node("Keys/row4")]
++	]
++	for row in rows:
+ 		for key in row[0]:
+-			var button = ToolButton.new()
+-			
+-			button.text = key.to_upper() if caps else key
+-			button.add_font_override("font", font)
+-			button.connect("pressed", self, "ButtonPressed", [button])
+-			
+-			row[1].add_child(button)
+-			
+-			buttons.append(button)
+-	
+-	nextButton.connect("pressed", self, "next")
++			var button = add_key(row[1], key)
++			if key.to_upper() != key.to_lower():
++				letter_buttons.append(button)
++	add_key(rows[0][1], "DEL")
++	add_key(rows[3][1], "CAPS")
++	$MarginContainer/VBoxContainer/VBoxContainer2/CenterContainer/Next.connect("pressed", self, "next")
++	name_field.connect("text_entered", self, "next")
++
++func add_key(row, key):
++	var button = Button.new()
++	button.text = key.to_upper()
++	button.rect_min_size = Vector2(32, 45)
++	button.focus_mode = Control.FOCUS_NONE
++	button.connect("pressed", self, "key_pressed", [key])
++	row.add_child(button)
++	return button
+diff --git a/circle_jump/UI/EnterNameScreen.tscn b/circle_jump/UI/EnterNameScreen.tscn
+index ca44d7d..658c199 100644
+--- a/circle_jump/UI/EnterNameScreen.tscn
++++ b/circle_jump/UI/EnterNameScreen.tscn
+@@ -3,6 +3,8 @@
+ [ext_resource path="res://UI/EnterNameScreen.gd" type="Script" id=1]
+ [ext_resource path="res://assets/fonts/Xolonium-Regular.ttf" type="DynamicFontData" id=4]
+ 
++[ext_resource path="res://UI/MenuButton.tres" type="StyleBox" id=5]
++
+ [sub_resource type="DynamicFont" id=1]
+ size = 50
+ font_data = ExtResource( 4 )
+@@ -10,10 +12,6 @@ font_data = ExtResource( 4 )
+ [sub_resource type="DynamicFont" id=2]
+ font_data = ExtResource( 4 )
+ 
+-[sub_resource type="StreamTexture" id=3]
+-resource_local_to_scene = true
+-load_path = "res://.import/right.png-cbe42c47dd0c9e0a58bc05b17df497e7.stex"
+-
+ [node name="EnterNameScreen" type="CanvasLayer"]
+ offset = Vector2( 500, 0 )
+ transform = Transform2D( 1, 0, 0, 1, 500, 0 )
+@@ -35,28 +33,28 @@ margin_left = 20.0
+ margin_top = 25.0
+ margin_right = 460.0
+ margin_bottom = 829.0
+-custom_constants/separation = 125
++custom_constants/separation = 48
+ 
+ [node name="Label" type="Label" parent="MarginContainer/VBoxContainer"]
+ margin_right = 440.0
+ margin_bottom = 61.0
+ custom_fonts/font = SubResource( 1 )
+-text = "New Highscore!"
++text = "Top ten!"
+ align = 1
+ 
+ [node name="Keys" type="VBoxContainer" parent="MarginContainer/VBoxContainer"]
+ margin_top = 186.0
+ margin_right = 440.0
+ margin_bottom = 296.0
+-custom_constants/separation = 20
++custom_constants/separation = 12
+ 
+ [node name="LineEdit" type="LineEdit" parent="MarginContainer/VBoxContainer/Keys"]
+ margin_right = 440.0
+ margin_bottom = 30.0
+ custom_fonts/font = SubResource( 2 )
+ align = 1
+-max_length = 30
+-expand_to_text_length = true
++max_length = 18
++rect_min_size = Vector2( 0, 52 )
+ clear_button_enabled = true
+ placeholder_text = "Enter your name"
+ 
+@@ -98,12 +96,9 @@ __meta__ = {
+ margin_right = 440.0
+ margin_bottom = 100.0
+ 
+-[node name="Next" type="TextureButton" parent="MarginContainer/VBoxContainer/VBoxContainer2/CenterContainer" groups=[
+-"buttons",
+-]]
+-margin_left = 170.0
+-margin_right = 270.0
+-margin_bottom = 100.0
+-texture_normal = SubResource( 3 )
++[node name="Next" type="Button" parent="MarginContainer/VBoxContainer/VBoxContainer2/CenterContainer"]
++rect_min_size = Vector2( 188, 64 )
++custom_styles/normal = ExtResource( 5 )
++text = "Save score"
+ 
+ [node name="Tween" type="Tween" parent="."]
+diff --git a/circle_jump/UI/GameOverScreen.tscn b/circle_jump/UI/GameOverScreen.tscn
+index a051693..b0a27e4 100644
+--- a/circle_jump/UI/GameOverScreen.tscn
++++ b/circle_jump/UI/GameOverScreen.tscn
+@@ -1,75 +1,67 @@
+-[gd_scene load_steps=5 format=2]
++[gd_scene load_steps=7 format=2]
+ 
+-[ext_resource path="res://UI/BaseScreen.tscn" type="PackedScene" id=1]
+-[ext_resource path="res://assets/fonts/xolonium_64.tres" type="DynamicFont" id=2]
+-[ext_resource path="res://assets/images/buttons/home.png" type="Texture" id=3]
+-[ext_resource path="res://assets/images/buttons/return.png" type="Texture" id=4]
++[ext_resource path="res://UI/BaseScreen.gd" type="Script" id=1]
++[ext_resource path="res://assets/fonts/Xolonium-Regular.ttf" type="DynamicFontData" id=2]
++[ext_resource path="res://UI/MenuButton.tres" type="StyleBox" id=3]
+ 
+-[node name="GameOverScreen" instance=ExtResource( 1 )]
++[sub_resource type="DynamicFont" id=1]
++size = 58
++font_data = ExtResource( 2 )
+ 
+-[node name="VBoxContainer" parent="MarginContainer" index="0"]
+-custom_constants/separation = 10
++[sub_resource type="DynamicFont" id=2]
++size = 30
++font_data = ExtResource( 2 )
+ 
+-[node name="Label" parent="MarginContainer/VBoxContainer" index="0"]
+-text = "Game Over"
++[sub_resource type="DynamicFont" id=3]
++size = 22
++font_data = ExtResource( 2 )
+ 
+-[node name="Score" type="Label" parent="MarginContainer/VBoxContainer" index="1"]
+-margin_top = 88.0
+-margin_right = 440.0
+-margin_bottom = 166.0
+-custom_fonts/font = ExtResource( 2 )
+-text = "Score: 0"
+-align = 1
+-valign = 1
++[node name="GameOverScreen" type="CanvasLayer"]
++script = ExtResource( 1 )
++
++[node name="MarginContainer" type="MarginContainer" parent="."]
++anchor_right = 1.0
++margin_left = 32.0
++margin_top = 54.0
++margin_right = -32.0
+ 
+-[node name="Spacing" type="Label" parent="MarginContainer/VBoxContainer" index="2"]
+-margin_top = 176.0
+-margin_right = 440.0
+-margin_bottom = 254.0
+-custom_fonts/font = ExtResource( 2 )
++[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer"]
++custom_constants/separation = 18
+ 
+-[node name="Highscores" type="Label" parent="MarginContainer/VBoxContainer" index="3"]
+-margin_top = 264.0
+-margin_right = 440.0
+-margin_bottom = 342.0
+-custom_fonts/font = ExtResource( 2 )
+-text = "Highscores:"
++[node name="Title" type="Label" parent="MarginContainer/VBoxContainer"]
++custom_fonts/font = SubResource( 1 )
++text = "Game over"
+ align = 1
+-valign = 1
+ 
+-[node name="Scores" type="VBoxContainer" parent="MarginContainer/VBoxContainer" index="4"]
+-margin_top = 352.0
+-margin_right = 440.0
+-margin_bottom = 352.0
++[node name="Score" type="Label" parent="MarginContainer/VBoxContainer"]
++custom_fonts/font = SubResource( 2 )
++text = "Score: 0"
++align = 1
++
++[node name="Actions" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+ custom_constants/separation = 10
+-__meta__ = {
+-"_edit_use_anchors_": false
+-}
+ 
+-[node name="Buttons" parent="MarginContainer/VBoxContainer" index="5"]
+-margin_top = 362.0
+-margin_bottom = 462.0
++[node name="Play" type="Button" parent="MarginContainer/VBoxContainer/Actions" groups=["buttons"]]
++size_flags_horizontal = 3
++rect_min_size = Vector2( 0, 68 )
++custom_styles/normal = ExtResource( 3 )
++custom_fonts/font = SubResource( 3 )
++text = "Play again"
+ 
+-[node name="Home" type="TextureButton" parent="MarginContainer/VBoxContainer/Buttons" index="0" groups=[
+-"buttons",
+-]]
+-margin_left = 82.0
+-margin_right = 182.0
+-margin_bottom = 100.0
+-texture_normal = ExtResource( 3 )
++[node name="Home" type="Button" parent="MarginContainer/VBoxContainer/Actions" groups=["buttons"]]
++size_flags_horizontal = 3
++rect_min_size = Vector2( 0, 68 )
++custom_styles/normal = ExtResource( 3 )
++custom_fonts/font = SubResource( 3 )
++text = "Home"
+ 
+-[node name="Play" type="TextureButton" parent="MarginContainer/VBoxContainer/Buttons" index="1" groups=[
+-"buttons",
+-]]
+-margin_left = 257.0
+-margin_right = 357.0
+-margin_bottom = 100.0
+-texture_normal = ExtResource( 4 )
++[node name="Highscores" type="Label" parent="MarginContainer/VBoxContainer"]
++custom_colors/font_color = Color( 0.76, 0.81, 0.91, 1 )
++custom_fonts/font = SubResource( 3 )
++text = "High scores"
++align = 1
+ 
+-[node name="Buttons3" parent="MarginContainer/VBoxContainer" index="6"]
+-margin_top = 472.0
+-margin_bottom = 472.0
++[node name="Scores" type="VBoxContainer" parent="MarginContainer/VBoxContainer"]
++custom_constants/separation = 7
+ 
+-[node name="Buttons2" parent="MarginContainer/VBoxContainer" index="7"]
+-margin_top = 482.0
+-margin_bottom = 482.0
++[node name="Tween" type="Tween" parent="."]
+diff --git a/circle_jump/UI/HUD.gd b/circle_jump/UI/HUD.gd
+index b14d3dc..82fec79 100644
+--- a/circle_jump/UI/HUD.gd
++++ b/circle_jump/UI/HUD.gd
+@@ -1,37 +1,71 @@
+ extends CanvasLayer
+ 
++signal pause_requested
++signal resume_requested
++
+ var score = 0
++var active = false
+ 
+ func _ready():
+ 	$Message.rect_pivot_offset = $Message.rect_size / 2
+-	
++
+ func show_message(text):
++	$Message.show()
+ 	$Message.text = text
++	$MessageAnimation.stop()
+ 	$MessageAnimation.play("show_message")
+-	
++
+ func hide():
++	active = false
+ 	$ScoreBox.hide()
+ 	$BonusBox.hide()
+ 	$StartTip.hide()
+-	
++	$Pause.hide()
++	$MessageAnimation.stop()
++	$Message.hide()
++
+ func show():
++	active = true
+ 	$ScoreBox.show()
+ 	$BonusBox.show()
+ 	$StartTip.show()
+-	
+-func update_score(score, value):
+-	if value > 0 and $StartTip.visible:
+-		$StartTip.hide()
+-	$Tween.interpolate_property(self, "score", score,
+-			value, 0.25, Tween.TRANS_LINEAR, Tween.EASE_IN_OUT)
++	$Pause.show()
++
++func reset_score():
++	$Tween.remove_all()
++	score = 0
++	$ScoreBox/HBoxContainer/Score.text = "0"
++
++func update_score(_old_score, value):
++	$StartTip.hide()
++	$Tween.remove_all()
++	$Tween.interpolate_property(self, "score", score, value, 0.18)
+ 	$Tween.start()
+ 	$ScoreAnimation.play("score")
+-#	$ScoreBox/HBoxContainer/Score.text = str(value)
+ 
+ func update_bonus(value):
+-	$BonusBox/Bonus.text = str(value) + "x"
++	$BonusBox/Bonus.text = "%sx" % value
+ 	if value > 1:
+ 		$BonusAnimation.play("bonus")
+ 
+-func _on_Tween_tween_step(object, key, elapsed, value):
+-	$ScoreBox/HBoxContainer/Score.text = str(int(value))
++func set_paused(paused):
++	$PausePanel.visible = paused
++	$Pause.visible = not paused
++
++func _unhandled_input(event):
++	if not active or not event.is_action_pressed("ui_cancel"):
++		return
++	if get_tree().paused:
++		emit_signal("resume_requested")
++	else:
++		emit_signal("pause_requested")
++	get_tree().set_input_as_handled()
++
++func _on_Pause_pressed():
++	emit_signal("pause_requested")
++
++func _on_Resume_pressed():
++	emit_signal("resume_requested")
++
++func _on_Tween_tween_step(_object, _key, _elapsed, value):
++	$ScoreBox/HBoxContainer/Score.text = str(int(round(value)))
+diff --git a/circle_jump/UI/HUD.tscn b/circle_jump/UI/HUD.tscn
+index 9da4dcb..1062823 100644
+--- a/circle_jump/UI/HUD.tscn
++++ b/circle_jump/UI/HUD.tscn
+@@ -1,9 +1,11 @@
+-[gd_scene load_steps=10 format=2]
++[gd_scene load_steps=12 format=2]
+ 
+ [ext_resource path="res://UI/HUD.gd" type="Script" id=1]
+ [ext_resource path="res://assets/fonts/Xolonium-Regular.ttf" type="DynamicFontData" id=2]
+ [ext_resource path="res://assets/fonts/xolonium_64.tres" type="DynamicFont" id=3]
+ 
++[ext_resource path="res://UI/MenuButton.tres" type="StyleBox" id=7]
++
+ [sub_resource type="DynamicFont" id=1]
+ size = 32
+ extra_spacing_top = 10
+@@ -127,7 +129,12 @@ tracks/2/keys = {
+ "values": [ Vector2( 1, 1 ), Vector2( 1.5, 1.5 ) ]
+ }
+ 
++[sub_resource type="DynamicFont" id=7]
++size = 40
++font_data = ExtResource( 2 )
++
+ [node name="HUD" type="CanvasLayer"]
++pause_mode = 2
+ script = ExtResource( 1 )
+ 
+ [node name="ScoreBox" type="MarginContainer" parent="."]
+@@ -205,11 +212,10 @@ anchor_bottom = 0.5
+ margin_top = -39.0
+ margin_bottom = 39.0
+ grow_vertical = 2
+-custom_fonts/font = ExtResource( 3 )
++custom_fonts/font = SubResource( 7 )
+ text = "Message"
+ align = 1
+ valign = 1
+-clip_text = true
+ __meta__ = {
+ "_edit_use_anchors_": false
+ }
+@@ -223,7 +229,7 @@ margin_top = -369.0
+ margin_bottom = -320.0
+ size_flags_vertical = 5
+ custom_fonts/font = SubResource( 1 )
+-text = "Tap to jump!"
++text = "Tap to jump"
+ align = 1
+ 
+ [node name="BonusAnimation" type="AnimationPlayer" parent="."]
+@@ -239,4 +245,45 @@ anims/init = SubResource( 5 )
+ anims/show_message = SubResource( 6 )
+ 
+ [node name="Tween" type="Tween" parent="."]
++[node name="Pause" type="Button" parent="."]
++anchor_top = 1.0
++anchor_right = 0.0
++anchor_bottom = 1.0
++margin_left = 22.0
++margin_top = -76.0
++margin_right = 90.0
++margin_bottom = -18.0
++custom_styles/normal = ExtResource( 7 )
++text = "Pause"
++focus_mode = 0
++
++[node name="PausePanel" type="ColorRect" parent="."]
++visible = false
++anchor_right = 1.0
++anchor_bottom = 1.0
++color = Color( 0.03, 0.04, 0.09, 0.9 )
++
++[node name="Content" type="VBoxContainer" parent="PausePanel"]
++anchor_left = 0.5
++anchor_top = 0.5
++anchor_right = 0.5
++anchor_bottom = 0.5
++margin_left = -158.0
++margin_top = -95.0
++margin_right = 158.0
++custom_constants/separation = 28
++
++[node name="Paused" type="Label" parent="PausePanel/Content"]
++custom_fonts/font = ExtResource( 3 )
++text = "Paused"
++align = 1
++
++[node name="Resume" type="Button" parent="PausePanel/Content"]
++rect_min_size = Vector2( 0, 68 )
++custom_styles/normal = ExtResource( 7 )
++text = "Resume"
++focus_mode = 0
++
+ [connection signal="tween_step" from="Tween" to="." method="_on_Tween_tween_step"]
++[connection signal="pressed" from="Pause" to="." method="_on_Pause_pressed"]
++[connection signal="pressed" from="PausePanel/Content/Resume" to="." method="_on_Resume_pressed"]
+diff --git a/circle_jump/UI/MenuButton.tres b/circle_jump/UI/MenuButton.tres
+new file mode 100644
+index 0000000..c6adb0b
+--- /dev/null
++++ b/circle_jump/UI/MenuButton.tres
+@@ -0,0 +1,13 @@
++[gd_resource type="StyleBoxFlat" format=2]
++
++[resource]
++bg_color = Color( 0.08, 0.11, 0.18, 0.92 )
++border_width_left = 1
++border_width_top = 1
++border_width_right = 1
++border_width_bottom = 1
++border_color = Color( 0.55, 0.65, 0.8, 0.42 )
++corner_radius_top_left = 15
++corner_radius_top_right = 15
++corner_radius_bottom_left = 15
++corner_radius_bottom_right = 15
+diff --git a/circle_jump/UI/Screens.gd b/circle_jump/UI/Screens.gd
+index c744601..43e1fcc 100644
+--- a/circle_jump/UI/Screens.gd
++++ b/circle_jump/UI/Screens.gd
+@@ -1,110 +1,100 @@
+ extends Node
+ 
+ signal start_game
+-signal a
+ 
+-var sound_buttons = {true: preload("res://assets/images/buttons/audioOn.png"),
+-					false: preload("res://assets/images/buttons/audioOff.png")}
+-var music_buttons = {true: preload("res://assets/images/buttons/musicOn.png"),
+-					false: preload("res://assets/images/buttons/musicOff.png")}
+-					
++const SOUND_ON = preload("res://assets/images/buttons/audioOn.png")
++const SOUND_OFF = preload("res://assets/images/buttons/audioOff.png")
++const MUSIC_ON = preload("res://assets/images/buttons/musicOn.png")
++const MUSIC_OFF = preload("res://assets/images/buttons/musicOff.png")
++
+ var current_screen = null
++var theme_buttons = {}
+ 
+-var highscore_colours = {
+-	0: Color(1, 0.84, 0),  # Gold
+-	1: Color(0.6, 0.6, 0.6),  # Silver
+-	2: Color(0.8, 0.5, 0.2)  # Bronze
+-}
++onready var title = $TitleScreen/MarginContainer/VBoxContainer
++onready var options = $SettingsScreen/MarginContainer/VBoxContainer
++onready var results = $GameOverScreen/MarginContainer/VBoxContainer
+ 
+ func _ready():
+-	register_buttons()
+-	change_screen($TitleScreen)
+-	
+-func register_buttons():
+-	var buttons = get_tree().get_nodes_in_group("buttons")
+-	for button in buttons:
++	for button in get_tree().get_nodes_in_group("buttons"):
+ 		button.connect("pressed", self, "_on_button_pressed", [button])
+-		match button.name:
+-			"Ads":
+-				if not Engine.has_singleton("AdMob"):
+-					button.hide()
+-				if settings.enable_ads:
+-					button.text = "Disable Ads"
+-				else:
+-					button.text = "Enable Ads"
+-			"Sound":
+-				button.texture_normal = sound_buttons[settings.enable_sound]
+-			"Music":
+-				button.texture_normal = music_buttons[settings.enable_music]
++	update_audio_buttons()
++	var theme_row = options.get_node("Themes")
++	for theme_id in settings.THEME_NAMES:
++		var button = Button.new()
++		button.text = tr(settings.THEME_NAMES[theme_id])
++		button.rect_min_size.y = 56
++		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
++		button.toggle_mode = true
++		button.connect("pressed", settings, "change_theme", [theme_id])
++		theme_row.add_child(button)
++		theme_buttons[theme_id] = button
++	change_screen($TitleScreen)
++
++func update_audio_buttons():
++	options.get_node("Buttons/Sound").texture_normal = SOUND_ON if settings.enable_sound else SOUND_OFF
++	options.get_node("Buttons/Music").texture_normal = MUSIC_ON if settings.enable_music else MUSIC_OFF
++
++func apply_theme(accent):
++	title.get_node("Title/Jump").add_color_override("font_color", accent)
++	title.get_node("Best").add_color_override("font_color", accent)
++	title.get_node("Play").add_color_override("font_color", accent)
++	for theme_id in theme_buttons:
++		theme_buttons[theme_id].set_pressed_no_signal(theme_id == settings.selected_theme)
++
++func update_best(score):
++	title.get_node("Best").text = tr("BEST  %d") % score
+ 
+ func _on_button_pressed(button):
++	if not is_instance_valid(current_screen) or not current_screen.is_a_parent_of(button):
++		return
+ 	if settings.enable_sound:
+ 		$Click.play()
+ 	match button.name:
+ 		"About":
+ 			change_screen($AboutScreen)
+-		"Ads":
+-			settings.enable_ads = !settings.enable_ads
+-			if settings.enable_ads:
+-				button.text = "Disable Ads"
+-			else:
+-				button.text = "Enable Ads"
+ 		"Home":
+ 			change_screen($TitleScreen)
+ 		"Play":
+ 			change_screen(null)
+-			yield(get_tree().create_timer(0.5), "timeout")
+ 			emit_signal("start_game")
+ 		"Settings":
+ 			change_screen($SettingsScreen)
+ 		"Sound":
+-			settings.enable_sound = !settings.enable_sound
+-			button.texture_normal = sound_buttons[settings.enable_sound]
++			settings.enable_sound = not settings.enable_sound
++			update_audio_buttons()
+ 			settings.save_settings()
+ 		"Music":
+-			settings.enable_music = !settings.enable_music
+-			button.texture_normal = music_buttons[settings.enable_music]
++			settings.enable_music = not settings.enable_music
++			update_audio_buttons()
+ 			settings.save_settings()
+ 
+-func change_screen(new_screen):
++func change_screen(next_screen):
+ 	if current_screen:
+ 		current_screen.disappear()
+-		yield(current_screen.tween, "tween_completed")
+-	current_screen = new_screen
+-	if new_screen:
++	current_screen = next_screen
++	if current_screen:
+ 		current_screen.appear()
+-		yield(current_screen.tween, "tween_completed")
+ 
+ func game_over(score_index):
+-	var score_label = $GameOverScreen/MarginContainer/VBoxContainer/Score
+-	var score_box = $GameOverScreen/MarginContainer/VBoxContainer/Scores
+-	
++	var game = get_parent()
++	var score_label = results.get_node("Score")
++	var score_box = results.get_node("Scores")
+ 	for child in score_box.get_children():
+ 		score_box.remove_child(child)
+-	
+-	score_label.text = "Score: %s" % $"/root/Main".score
+-	var index = 0
+-	for highscore in $"/root/Main".highscores:
+-		if highscore:
+-			var highscore_label = score_label.duplicate()
+-			var font = highscore_label.get_font("font").duplicate()
+-			
+-			font.size = 25 - index
+-			
+-			highscore_label.add_font_override("font", font)
+-			
+-			# Highlight the player's new highscore in red
+-			if score_index == index:
+-				highscore_label.add_color_override("font_color", Color(1,0,0))
+-			elif index in highscore_colours:
+-				highscore_label.add_color_override("font_color", highscore_colours[index])
+-
+-			highscore_label.text = str(index+1, '. ', highscore.name, ": " , highscore.score)
+-			score_box.add_child(highscore_label)
+-			
+-			index += 1
+-
++		child.queue_free()
++	score_label.text = tr("Score: %s    Level: %s") % [game.score, game.level]
++	for index in range(game.highscores.size()):
++		var entry = game.highscores[index]
++		var row = score_label.duplicate()
++		var font = row.get_font("font").duplicate()
++		font.size = 23
++		row.add_font_override("font", font)
++		if index == score_index:
++			row.add_color_override("font_color", settings.theme.circle_static)
++		row.text = "%2d.  %s   ·   %s" % [index + 1, entry.name, entry.score]
++		score_box.add_child(row)
+ 	change_screen($GameOverScreen)
+ 
+ func enter_name():
++	$EnterNameScreen.reset_name()
+ 	change_screen($EnterNameScreen)
+diff --git a/circle_jump/UI/SettingsScreen.tscn b/circle_jump/UI/SettingsScreen.tscn
+index 2d97902..d2e1f91 100644
+--- a/circle_jump/UI/SettingsScreen.tscn
++++ b/circle_jump/UI/SettingsScreen.tscn
+@@ -1,68 +1,63 @@
+-[gd_scene load_steps=7 format=2]
++[gd_scene load_steps=6 format=2]
++
++[ext_resource path="res://UI/BaseScreen.gd" type="Script" id=1]
++[ext_resource path="res://assets/fonts/xolonium_64.tres" type="DynamicFont" id=2]
++[ext_resource path="res://UI/MenuButton.tres" type="StyleBox" id=3]
+ 
+-[ext_resource path="res://UI/BaseScreen.tscn" type="PackedScene" id=1]
+-[ext_resource path="res://assets/images/buttons/audioOn.png" type="Texture" id=2]
+-[ext_resource path="res://assets/images/buttons/musicOn.png" type="Texture" id=3]
+ [ext_resource path="res://assets/fonts/Xolonium-Regular.ttf" type="DynamicFontData" id=4]
+-[ext_resource path="res://assets/images/buttons/return.png" type="Texture" id=5]
+ 
+ [sub_resource type="DynamicFont" id=1]
+-size = 50
++size = 23
+ font_data = ExtResource( 4 )
+ 
+-[node name="SettingsScreen" instance=ExtResource( 1 )]
++[node name="SettingsScreen" type="CanvasLayer"]
++script = ExtResource( 1 )
++
++[node name="MarginContainer" type="MarginContainer" parent="."]
++anchor_top = 0.5
++anchor_bottom = 0.5
++anchor_right = 1.0
++margin_top = -238.0
++margin_left = 28.0
++margin_right = -28.0
+ 
+-[node name="VBoxContainer" parent="MarginContainer" index="0"]
+-custom_constants/separation = 80
++[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer"]
++custom_constants/separation = 24
+ 
+-[node name="Label" parent="MarginContainer/VBoxContainer" index="0"]
++[node name="Label" type="Label" parent="MarginContainer/VBoxContainer"]
++custom_fonts/font = ExtResource( 2 )
+ text = "Settings"
++align = 1
+ 
+-[node name="Buttons" parent="MarginContainer/VBoxContainer" index="1"]
+-margin_top = 158.0
+-margin_bottom = 258.0
++[node name="AudioLabel" type="Label" parent="MarginContainer/VBoxContainer"]
++text = "Sound                         Music"
++align = 1
+ 
+-[node name="Sound" type="TextureButton" parent="MarginContainer/VBoxContainer/Buttons" index="0" groups=[
+-"buttons",
+-]]
+-margin_left = 82.0
+-margin_right = 182.0
+-margin_bottom = 100.0
+-texture_normal = ExtResource( 2 )
++[node name="Buttons" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
++custom_constants/separation = 60
++alignment = 1
+ 
+-[node name="Music" type="TextureButton" parent="MarginContainer/VBoxContainer/Buttons" index="1" groups=[
+-"buttons",
+-]]
+-margin_left = 257.0
+-margin_right = 357.0
+-margin_bottom = 100.0
+-texture_normal = ExtResource( 3 )
++[node name="Sound" type="TextureButton" parent="MarginContainer/VBoxContainer/Buttons" groups=["buttons"]]
++rect_min_size = Vector2( 80, 80 )
++expand = true
++stretch_mode = 5
+ 
+-[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer/VBoxContainer" index="2"]
+-margin_top = 338.0
+-margin_right = 440.0
+-margin_bottom = 399.0
+-rect_pivot_offset = Vector2( -348.562, -154.305 )
++[node name="Music" type="TextureButton" parent="MarginContainer/VBoxContainer/Buttons" groups=["buttons"]]
++rect_min_size = Vector2( 80, 80 )
++expand = true
++stretch_mode = 5
+ 
+-[node name="Label" type="Label" parent="MarginContainer/VBoxContainer/VBoxContainer" index="0"]
+-margin_right = 440.0
+-margin_bottom = 61.0
+-custom_fonts/font = SubResource( 1 )
+-text = "Theme"
++[node name="ThemeLabel" type="Label" parent="MarginContainer/VBoxContainer"]
++text = "Color theme"
+ align = 1
+ 
+-[node name="Buttons3" parent="MarginContainer/VBoxContainer" index="3"]
+-margin_top = 479.0
+-margin_bottom = 479.0
++[node name="Themes" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
++custom_constants/separation = 8
+ 
+-[node name="Buttons2" parent="MarginContainer/VBoxContainer" index="4"]
+-margin_top = 559.0
+-margin_bottom = 659.0
++[node name="Home" type="Button" parent="MarginContainer/VBoxContainer" groups=["buttons"]]
++rect_min_size = Vector2( 0, 65 )
++custom_styles/normal = ExtResource( 3 )
++custom_fonts/font = SubResource( 1 )
++text = "Back"
+ 
+-[node name="Home" type="TextureButton" parent="MarginContainer/VBoxContainer/Buttons2" index="0" groups=[
+-"buttons",
+-]]
+-margin_left = 170.0
+-margin_right = 270.0
+-margin_bottom = 100.0
+-texture_normal = ExtResource( 5 )
++[node name="Tween" type="Tween" parent="."]
+diff --git a/circle_jump/UI/TitleScreen.tscn b/circle_jump/UI/TitleScreen.tscn
+index 65a33c1..2abca4f 100644
+--- a/circle_jump/UI/TitleScreen.tscn
++++ b/circle_jump/UI/TitleScreen.tscn
+@@ -1,74 +1,80 @@
+-[gd_scene load_steps=12 format=2]
++[gd_scene load_steps=7 format=2]
+ 
+-[ext_resource path="res://UI/BaseScreen.tscn" type="PackedScene" id=1]
++[ext_resource path="res://UI/BaseScreen.gd" type="Script" id=1]
+ [ext_resource path="res://assets/fonts/Xolonium-Regular.ttf" type="DynamicFontData" id=2]
+-[ext_resource path="res://assets/images/buttons/right.png" type="Texture" id=3]
+-[ext_resource path="res://assets/images/buttons/gear.png" type="Texture" id=4]
++[ext_resource path="res://UI/MenuButton.tres" type="StyleBox" id=3]
+ 
+ [sub_resource type="DynamicFont" id=1]
+-size = 84
++size = 83
+ font_data = ExtResource( 2 )
+ 
+-[sub_resource type="StyleBoxEmpty" id=2]
++[sub_resource type="DynamicFont" id=2]
++size = 26
++font_data = ExtResource( 2 )
+ 
+-[sub_resource type="StyleBoxEmpty" id=3]
++[sub_resource type="DynamicFont" id=3]
++size = 20
++font_data = ExtResource( 2 )
+ 
+-[sub_resource type="StyleBoxEmpty" id=4]
++[node name="TitleScreen" type="CanvasLayer"]
++script = ExtResource( 1 )
+ 
+-[sub_resource type="StyleBoxEmpty" id=5]
++[node name="MarginContainer" type="MarginContainer" parent="."]
++anchor_top = 0.5
++anchor_right = 1.0
++anchor_bottom = 0.5
++margin_left = 48.0
++margin_top = -294.0
++margin_right = -48.0
+ 
+-[sub_resource type="StyleBoxEmpty" id=6]
++[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer"]
++custom_constants/separation = 23
+ 
+-[sub_resource type="DynamicFont" id=7]
+-size = 48
+-font_data = ExtResource( 2 )
++[node name="Title" type="VBoxContainer" parent="MarginContainer/VBoxContainer"]
++custom_constants/separation = -20
+ 
+-[node name="TitleScreen" instance=ExtResource( 1 )]
++[node name="Circle" type="Label" parent="MarginContainer/VBoxContainer/Title"]
++custom_fonts/font = SubResource( 1 )
++text = "Circle"
++align = 1
+ 
+-[node name="Label" parent="MarginContainer/VBoxContainer" index="0"]
+-margin_bottom = 207.0
++[node name="Jump" type="Label" parent="MarginContainer/VBoxContainer/Title"]
+ custom_fonts/font = SubResource( 1 )
+-text = "Circle
+-Jump"
+-
+-[node name="Buttons" parent="MarginContainer/VBoxContainer" index="1"]
+-margin_top = 332.0
+-margin_bottom = 432.0
+-
+-[node name="Play" type="TextureButton" parent="MarginContainer/VBoxContainer/Buttons" index="0" groups=[
+-"buttons",
+-]]
+-margin_left = 82.0
+-margin_right = 182.0
+-margin_bottom = 100.0
+-texture_normal = ExtResource( 3 )
+-
+-[node name="Settings" type="TextureButton" parent="MarginContainer/VBoxContainer/Buttons" index="1" groups=[
+-"buttons",
+-]]
+-margin_left = 257.0
+-margin_right = 357.0
+-margin_bottom = 100.0
+-texture_normal = ExtResource( 4 )
+-
+-[node name="Buttons3" parent="MarginContainer/VBoxContainer" index="2"]
+-margin_top = 557.0
+-margin_bottom = 557.0
+-
+-[node name="Buttons2" parent="MarginContainer/VBoxContainer" index="3"]
+-margin_top = 682.0
+-margin_bottom = 740.0
+-
+-[node name="About" type="Button" parent="MarginContainer/VBoxContainer/Buttons2" index="0" groups=[
+-"buttons",
+-]]
+-margin_left = 144.0
+-margin_right = 295.0
+-margin_bottom = 58.0
+-custom_styles/hover = SubResource( 2 )
+-custom_styles/pressed = SubResource( 3 )
+-custom_styles/focus = SubResource( 4 )
+-custom_styles/disabled = SubResource( 5 )
+-custom_styles/normal = SubResource( 6 )
+-custom_fonts/font = SubResource( 7 )
++text = "Jump"
++align = 1
++
++[node name="Best" type="Label" parent="MarginContainer/VBoxContainer"]
++custom_fonts/font = SubResource( 3 )
++text = "BEST  0"
++align = 1
++
++[node name="Play" type="Button" parent="MarginContainer/VBoxContainer" groups=["buttons"]]
++rect_min_size = Vector2( 0, 86 )
++custom_styles/normal = ExtResource( 3 )
++custom_fonts/font = SubResource( 2 )
++text = "Play"
++
++[node name="Actions" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
++custom_constants/separation = 12
++
++[node name="Settings" type="Button" parent="MarginContainer/VBoxContainer/Actions" groups=["buttons"]]
++rect_min_size = Vector2( 0, 62 )
++size_flags_horizontal = 3
++custom_styles/normal = ExtResource( 3 )
++custom_fonts/font = SubResource( 3 )
++text = "Settings"
++
++[node name="About" type="Button" parent="MarginContainer/VBoxContainer/Actions" groups=["buttons"]]
++rect_min_size = Vector2( 0, 62 )
++size_flags_horizontal = 3
++custom_styles/normal = ExtResource( 3 )
++custom_fonts/font = SubResource( 3 )
+ text = "About"
++
++[node name="Hint" type="Label" parent="MarginContainer/VBoxContainer"]
++custom_colors/font_color = Color( 0.76, 0.81, 0.91, 1 )
++custom_fonts/font = SubResource( 3 )
++text = "Tap when the arrow points\ntoward the next ring."
++align = 1
++
++[node name="Tween" type="Tween" parent="."]
+diff --git a/circle_jump/admob-lib/admob.gd b/circle_jump/admob-lib/admob.gd
+deleted file mode 100644
+index 940d9b4..0000000
+--- a/circle_jump/admob-lib/admob.gd
++++ /dev/null
+@@ -1,175 +0,0 @@
+-extends Node
+-
+-class_name Admob, "res://admob-lib/icon.png"
+-
+-# signals
+-signal banner_loaded
+-signal banner_failed_to_load(error_code)
+-signal interstitial_failed_to_load(error_code)
+-signal interstitial_loaded
+-signal interstitial_closed
+-signal rewarded_video_loaded
+-signal rewarded_video_closed
+-signal rewarded(currency, amount)
+-signal rewarded_video_left_application
+-signal rewarded_video_failed_to_load(error_code)
+-signal rewarded_video_opened
+-signal rewarded_video_started
+-
+-# properties
+-export var is_real:bool = true setget is_real_set
+-export var banner_on_top:bool = true
+-export var banner_id:String
+-export var interstitial_id:String
+-export var rewarded_id:String
+-export var child_directed:bool = false
+-export var is_personalized:bool = true
+-export(String, "G", "PG", "T", "MA") var max_ad_content_rate
+-
+-# "private" properties
+-var _admob_singleton = null
+-var _is_interstitial_loaded:bool = false
+-var _is_rewarded_video_loaded:bool = false
+-
+-
+-func _enter_tree():
+-	if not init():
+-		print("Admob Java Singleton not found")
+-
+-# setters
+-func is_real_set(new_val) -> void:
+-	is_real = new_val
+-# warning-ignore:return_value_discarded
+-	init()
+-	
+-func child_directed_set(new_val) -> void:
+-	child_directed = new_val
+-# warning-ignore:return_value_discarded
+-	init()
+-
+-func is_personalized_set(new_val) -> void:
+-	is_personalized = new_val
+-# warning-ignore:return_value_discarded
+-	init()
+-
+-func max_ad_content_rate_set(new_val) -> void:
+-	if new_val != "G" and new_val != "PG" \
+-		and new_val != "T" and new_val != "MA":
+-			
+-		max_ad_content_rate = "G"
+-		print("Invalid max_ad_content_rate, using 'G'")
+-
+-
+-# initialization
+-func init() -> bool:
+-	push_error("Initializing, real_ads: "+ str(is_real))
+-	if(Engine.has_singleton("AdMob")):
+-		_admob_singleton = Engine.get_singleton("AdMob")
+-		_admob_singleton.initWithContentRating(
+-			is_real,
+-			get_instance_id(),
+-			child_directed,
+-			is_personalized,
+-			max_ad_content_rate
+-		)
+-		return true
+-	return false
+-	
+-# load
+-
+-func load_banner() -> void:
+-	if _admob_singleton != null:
+-		_admob_singleton.loadBanner(banner_id, banner_on_top)
+-
+-func load_interstitial() -> void:
+-	if _admob_singleton != null:
+-		_admob_singleton.loadInterstitial(interstitial_id)
+-		
+-func is_interstitial_loaded() -> bool:
+-	if _admob_singleton != null:
+-		return _is_interstitial_loaded
+-	return false
+-		
+-func load_rewarded_video() -> void:
+-	if _admob_singleton != null:
+-		_admob_singleton.loadRewardedVideo(rewarded_id)
+-		
+-func is_rewarded_video_loaded() -> bool:
+-	if _admob_singleton != null:
+-		return _is_rewarded_video_loaded
+-	return false
+-
+-# show / hide
+-
+-func show_banner() -> void:
+-	if _admob_singleton != null:
+-		_admob_singleton.showBanner()
+-		
+-func hide_banner() -> void:
+-	if _admob_singleton != null:
+-		_admob_singleton.hideBanner()
+-
+-func show_interstitial() -> void:
+-	if _admob_singleton != null:
+-		_admob_singleton.showInterstitial()
+-		_is_interstitial_loaded = false
+-		
+-func show_rewarded_video() -> void:
+-	if _admob_singleton != null:
+-		_admob_singleton.showRewardedVideo()
+-		_is_rewarded_video_loaded = false
+-
+-# resize
+-
+-func banner_resize() -> void:
+-	if _admob_singleton != null:
+-		_admob_singleton.resize()
+-		
+-# dimension
+-func get_banner_dimension() -> Vector2:
+-	if _admob_singleton != null:
+-		return Vector2(_admob_singleton.getBannerWidth(), _admob_singleton.getBannerHeight())
+-	return Vector2()
+-
+-# callbacks
+-
+-func _on_admob_ad_loaded() -> void:
+-	emit_signal("banner_loaded")
+-	
+-func _on_admob_banner_failed_to_load(error_code:int) -> void:
+-	emit_signal("banner_failed_to_load", error_code)
+-	
+-func _on_interstitial_failed_to_load(error_code:int) -> void:
+-	_is_interstitial_loaded = false
+-	emit_signal("interstitial_failed_to_load", error_code)
+-
+-func _on_interstitial_loaded() -> void:
+-	_is_interstitial_loaded = true
+-	emit_signal("interstitial_loaded")
+-
+-func _on_interstitial_close() -> void:
+-	emit_signal("interstitial_closed")
+-
+-func _on_rewarded_video_ad_loaded() -> void:
+-	_is_rewarded_video_loaded = true
+-	emit_signal("rewarded_video_loaded")
+-
+-func _on_rewarded_video_ad_closed() -> void:
+-	emit_signal("rewarded_video_closed")
+-
+-func _on_rewarded(currency:String, amount:int) -> void:
+-	emit_signal("rewarded", currency, amount)
+-	
+-func _on_rewarded_video_ad_left_application() -> void:
+-	emit_signal("rewarded_video_left_application")
+-	
+-func _on_rewarded_video_ad_failed_to_load(error_code:int) -> void:
+-	_is_rewarded_video_loaded = false
+-	emit_signal("rewarded_video_failed_to_load", error_code)
+-	
+-func _on_rewarded_video_ad_opened() -> void:
+-	emit_signal("rewarded_video_opened")
+-	
+-func _on_rewarded_video_started() -> void:
+-	emit_signal("rewarded_video_started")
+-
+diff --git a/circle_jump/admob-lib/icon.png b/circle_jump/admob-lib/icon.png
+deleted file mode 100755
+index 6b53e3d..0000000
+Binary files a/circle_jump/admob-lib/icon.png and /dev/null differ
+diff --git a/circle_jump/admob-lib/icon.png.import b/circle_jump/admob-lib/icon.png.import
+deleted file mode 100644
+index 1835498..0000000
+--- a/circle_jump/admob-lib/icon.png.import
++++ /dev/null
+@@ -1,34 +0,0 @@
+-[remap]
+-
+-importer="texture"
+-type="StreamTexture"
+-path="res://.import/icon.png-5ef3e134ec6fe7e9789c413d742d731b.stex"
+-metadata={
+-"vram_texture": false
+-}
+-
+-[deps]
+-
+-source_file="res://admob-lib/icon.png"
+-dest_files=[ "res://.import/icon.png-5ef3e134ec6fe7e9789c413d742d731b.stex" ]
+-
+-[params]
+-
+-compress/mode=0
+-compress/lossy_quality=0.7
+-compress/hdr_mode=0
+-compress/bptc_ldr=0
+-compress/normal_map=0
+-flags/repeat=0
+-flags/filter=true
+-flags/mipmaps=false
+-flags/anisotropic=false
+-flags/srgb=2
+-process/fix_alpha_border=true
+-process/premult_alpha=false
+-process/HDR_as_SRGB=false
+-process/invert_color=false
+-stream=false
+-size_limit=0
+-detect_3d=true
+-svg/scale=1.0
+diff --git a/circle_jump/export_presets.cfg b/circle_jump/export_presets.cfg
+index 4134ed6..1e137c0 100644
+--- a/circle_jump/export_presets.cfg
++++ b/circle_jump/export_presets.cfg
+@@ -396,3 +396,25 @@ binary_format/64_bits=true
+ binary_format/embed_pck=false
+ custom_template/release=""
+ custom_template/debug=""
++
++[preset.6]
++
++name="Ubuntu Touch"
++platform="Linux/X11"
++runnable=true
++custom_features=""
++export_filter="scenes"
++export_files=PoolStringArray( "res://Main.tscn" )
++include_filter=""
++exclude_filter=""
++export_path=""
++script_export_mode=1
++
++[preset.6.options]
++
++binary_format/architecture="x86_64"
++binary_format/embed_pck=false
++texture_format/bptc=false
++texture_format/s3tc=false
++texture_format/etc=false
++texture_format/etc2=false
+diff --git a/circle_jump/objects/Circle.gd b/circle_jump/objects/Circle.gd
+index c220676..1fd4d7f 100644
+--- a/circle_jump/objects/Circle.gd
++++ b/circle_jump/objects/Circle.gd
+@@ -2,113 +2,105 @@ extends Area2D
+ 
+ signal full_orbit
+ 
++enum Modes {STATIC, LIMITED}
++
++const ORBIT_SPEED = 4.0
++const MAX_ORBITS = 3
++
+ onready var orbit_position = $Pivot/OrbitPosition
+ onready var move_tween = $MoveTween
+ 
+-enum MODES {STATIC, LIMITED}
+-
+-var radius = 120
+-var rotation_speed = 4
+-var mode = MODES.STATIC
+-var move_range = 0
++var radius = 120.0
++var rotation_speed = ORBIT_SPEED
++var mode = Modes.STATIC
++var move_range = 0.0
+ var move_speed = 2.0
+-var num_orbits = 3
+ var current_orbits = 0
+-var orbit_start = null
++var orbit_start = 0.0
+ var jumper = null
++var imploding = false
+ 
+-func init(_position, level=1):
+-	var _mode = settings.rand_weighted([10, level-1])
+-	set_mode(_mode)
+-	position = _position
+-	var move_chance = clamp(level-10, 0, 9) / 10.0
++func init(at_position, level = 1):
++	position = at_position
++	mode = Modes.LIMITED if randf() < (level - 1.0) / (level + 9.0) else Modes.STATIC
++	var move_chance = clamp(level - 10, 0, 9) / 10.0
+ 	if randf() < move_chance:
+-		move_range = max(25, 100 * rand_range(0.75, 1.25) * move_chance) * pow(-1, randi() % 2)
+-		move_speed = max(2.5 - ceil(level/5) * 0.25, 0.75)
+-	var small_chance = min(0.9, max(0, (level-10) / 20.0))
++		move_range = max(25.0, 100.0 * rand_range(0.75, 1.25) * move_chance)
++		move_range *= -1.0 if randi() % 2 == 0 else 1.0
++		move_speed = max(2.5 - ceil(level / 5.0) * 0.25, 0.75)
++	var small_chance = clamp((level - 10) / 20.0, 0.0, 0.9)
+ 	if randf() < small_chance:
+-		radius = max(50, radius - level * rand_range(0.75, 1.25))
++		radius = max(50.0, radius - level * rand_range(0.75, 1.25))
+ 	$Sprite.material = $Sprite.material.duplicate()
+ 	$SpriteEffect.material = $Sprite.material
+ 	$CollisionShape2D.shape = $CollisionShape2D.shape.duplicate()
+-	$CollisionShape2D.shape.radius = radius - 25
+-	var img_size = $Sprite.texture.get_size().x / 2
+-	$Sprite.scale = Vector2(1, 1) * radius / img_size
++	$CollisionShape2D.shape.radius = radius - 25.0
++	$Sprite.scale = Vector2.ONE * (radius * 2.0 / $Sprite.texture.get_width())
+ 	orbit_position.position.x = radius
+-	rotation_speed *= pow(-1, randi() % 2)
++	rotation_speed = ORBIT_SPEED if randi() % 2 == 0 else -ORBIT_SPEED
++	var limited = mode == Modes.LIMITED
++	$Sprite.material.set_shader_param("color", settings.theme.circle_limited if limited else settings.theme.circle_static)
++	$Label.visible = limited
++	$Label.text = str(MAX_ORBITS)
++	set_physics_process(false)
+ 	set_tween()
+ 
+-func set_mode(_mode):
+-	mode = _mode
+-	var color
+-	match mode:
+-		MODES.STATIC:
+-			$Label.hide()
+-			color = settings.theme["circle_static"]
+-		MODES.LIMITED:
+-			$Label.text = str(num_orbits)
+-			$Label.show()
+-			color = settings.theme["circle_limited"]
+-	$Sprite.material.set_shader_param("color", color)
+-			
+-func _process(delta):
++func _physics_process(delta):
+ 	$Pivot.rotation += rotation_speed * delta
+-	if jumper:
+-		check_orbits()
+-		update()
+-
+-func check_orbits():
+-	if abs($Pivot.rotation - orbit_start) > 2 * PI:
++	var arc = $Pivot.rotation - orbit_start
++	if abs(arc) >= TAU:
+ 		current_orbits += 1
++		orbit_start += sign(arc) * TAU
+ 		emit_signal("full_orbit")
+-		if mode == MODES.LIMITED:
++		if mode == Modes.LIMITED:
++			$Label.text = str(MAX_ORBITS - current_orbits)
++			if current_orbits >= MAX_ORBITS:
++				jumper.die()
++				return
+ 			if settings.enable_sound:
+ 				$Beep.play()
+-			$Label.text = str(num_orbits - current_orbits)
+-			if current_orbits >= num_orbits:
+-				jumper.die()
+-				jumper = null
+-				implode()
+-		orbit_start = $Pivot.rotation
+-		
++	if mode == Modes.LIMITED:
++		update()
++
+ func implode():
++	if imploding:
++		return
++	imploding = true
+ 	jumper = null
++	set_physics_process(false)
++	set_deferred("monitorable", false)
++	move_tween.stop_all()
++	update()
+ 	$AnimationPlayer.play("implode")
+ 	yield($AnimationPlayer, "animation_finished")
+ 	queue_free()
+-	
++
+ func capture(target):
+ 	current_orbits = 0
+ 	jumper = target
+ 	$AnimationPlayer.play("capture")
+ 	$Pivot.rotation = (jumper.position - position).angle()
+ 	orbit_start = $Pivot.rotation
+-		
++	set_physics_process(true)
++
+ func _draw():
+-	if mode != MODES.LIMITED:
++	if mode != Modes.LIMITED or not is_instance_valid(jumper):
++		return
++	var angle = $Pivot.rotation - orbit_start
++	if abs(angle) < 0.01:
+ 		return
+-	if jumper:
+-		var r = ((radius * 0.5) / num_orbits) * (1 + current_orbits)
+-		draw_circle_arc_poly(Vector2.ZERO, r, orbit_start + PI/2,
+-							$Pivot.rotation + PI/2, settings.theme["circle_fill"])
+-												
+-func draw_circle_arc_poly(center, radius, angle_from, angle_to, color):
+-	var nb_points = 32
+-	var points_arc = PoolVector2Array()
+-	points_arc.push_back(center)
+-	var colors = PoolColorArray([color])
+-	
+-	for i in range(nb_points + 1):
+-		var angle_point = angle_from + i * (angle_to - angle_from) / nb_points - PI/2
+-		points_arc.push_back(center + Vector2(cos(angle_point), sin(angle_point)) * radius)
+-	draw_polygon(points_arc, colors)
++	var fill_radius = radius * 0.5 * (current_orbits + 1.0) / MAX_ORBITS
++	var steps = max(2, int(ceil(abs(angle) / TAU * 24)))
++	var points = PoolVector2Array([Vector2.ZERO])
++	for step in range(steps + 1):
++		var direction = orbit_start + angle * step / steps
++		points.append(Vector2(cos(direction), sin(direction)) * fill_radius)
++	draw_colored_polygon(points, settings.theme.circle_fill)
+ 
+-func set_tween(object=null, key=null):
+-	if move_range == 0:
++func set_tween(_object = null, _key = null):
++	if move_range == 0.0 or imploding:
+ 		return
+-	move_range *= -1
+-	move_tween.interpolate_property(self, "position:x",
+-				position.x, position.x + move_range,
+-				move_speed, Tween.TRANS_QUAD, Tween.EASE_IN_OUT)
++	move_range *= -1.0
++	move_tween.interpolate_property(self, "position:x", position.x, position.x + move_range,
++			move_speed, Tween.TRANS_QUAD, Tween.EASE_IN_OUT)
+ 	move_tween.start()
+-
+diff --git a/circle_jump/objects/Circle.tscn b/circle_jump/objects/Circle.tscn
+index 433367d..7383f17 100644
+--- a/circle_jump/objects/Circle.tscn
++++ b/circle_jump/objects/Circle.tscn
+@@ -90,6 +90,8 @@ font_data = ExtResource( 4 )
+ [node name="Circle" type="Area2D" groups=[
+ "circles",
+ ]]
++collision_mask = 0
++monitoring = false
+ script = ExtResource( 1 )
+ 
+ [node name="Sprite" type="Sprite" parent="."]
+@@ -97,6 +99,7 @@ material = SubResource( 1 )
+ texture = ExtResource( 3 )
+ 
+ [node name="SpriteEffect" type="Sprite" parent="."]
++visible = false
+ self_modulate = Color( 1, 1, 1, 0 )
+ material = SubResource( 1 )
+ scale = Vector2( 3, 3 )
+diff --git a/circle_jump/objects/Jumper.gd b/circle_jump/objects/Jumper.gd
+index dd4ec93..ce250de 100644
+--- a/circle_jump/objects/Jumper.gd
++++ b/circle_jump/objects/Jumper.gd
+@@ -3,53 +3,75 @@ extends Area2D
+ signal captured
+ signal died
+ 
+-onready var trail = $Trail/Points
++const JUMP_SPEED = 1500.0
++const TRAIL_LENGTH = 16
++const TRAIL_STEP = 6.0
+ 
+-var velocity = Vector2(100, 0)
+-var jump_speed = 1500
++onready var trail = $Trail/Points
++var velocity = Vector2.ZERO
+ var target = null
+-var trail_length = 25
++var dead = false
+ 
+ func _ready():
+-	$Sprite.material.set_shader_param("color", settings.theme["player_body"])
+-	var trail_color = settings.theme["player_trail"]
++	$Sprite.material.set_shader_param("color", settings.theme.player_body)
++	var trail_color = settings.theme.player_trail
+ 	trail.gradient.set_color(1, trail_color)
+ 	trail_color.a = 0
+ 	trail.gradient.set_color(0, trail_color)
+-	
++
+ func _unhandled_input(event):
+-	if target and event is InputEventScreenTouch and event.pressed:
++	if not is_instance_valid(target) or dead:
++		return
++	if event.is_action_pressed("ui_accept") or (event is InputEventMouseButton and event.button_index == BUTTON_LEFT and event.pressed):
+ 		jump()
+-		
++		get_tree().set_input_as_handled()
++
+ func jump():
+ 	target.implode()
+ 	target = null
+-	velocity = transform.x * jump_speed
++	velocity = transform.x * JUMP_SPEED
++	update()
+ 	if settings.enable_sound:
+ 		$Jump.play()
+ 
+ func _on_Jumper_area_entered(area):
++	if dead or is_instance_valid(target) or area.imploding:
++		return
+ 	target = area
+ 	velocity = Vector2.ZERO
+ 	emit_signal("captured", area)
++	global_transform = area.orbit_position.global_transform
++	update()
+ 	if settings.enable_sound:
+ 		$Capture.play()
+-	
++
+ func _physics_process(delta):
+-	if trail.points.size() > trail_length:
+-		trail.remove_point(0)
+-	trail.add_point(position)
+-	
+-	if target:
+-		transform = target.orbit_position.global_transform
++	if is_instance_valid(target):
++		global_transform = target.orbit_position.global_transform
+ 	else:
+ 		position += velocity * delta
+-		
++	var count = trail.get_point_count()
++	if count > 0 and trail.get_point_position(count - 1).distance_squared_to(position) < TRAIL_STEP * TRAIL_STEP:
++		return
++	if count >= TRAIL_LENGTH:
++		trail.remove_point(0)
++	trail.add_point(position)
++
++func _draw():
++	if is_instance_valid(target):
++		var aim_color = settings.theme.player_body
++		aim_color.a = 0.6
++		draw_line(Vector2(24, 0), Vector2(57, 0), aim_color, 2.0, true)
++		draw_circle(Vector2(63, 0), 2.0, aim_color)
++
+ func die():
++	if dead:
++		return
++	dead = true
+ 	target = null
++	emit_signal("died")
+ 	queue_free()
+ 
+ func _on_VisibilityNotifier2D_screen_exited():
+-	if !target:
+-		emit_signal("died")
++	if not is_instance_valid(target):
+ 		die()
+diff --git a/circle_jump/objects/Jumper.tscn b/circle_jump/objects/Jumper.tscn
+index c35d55b..8c29211 100644
+--- a/circle_jump/objects/Jumper.tscn
++++ b/circle_jump/objects/Jumper.tscn
+@@ -14,6 +14,8 @@ shader_param/color = Color( 0.847059, 0.227451, 0.0392157, 1 )
+ colors = PoolColorArray( 0.85098, 0.65098, 0.054902, 0, 0.851562, 0.651978, 0.0532227, 1 )
+ 
+ [node name="Jumper" type="Area2D"]
++collision_layer = 2
++monitorable = false
+ script = ExtResource( 1 )
+ 
+ [node name="Sprite" type="Sprite" parent="."]
+@@ -32,7 +34,6 @@ polygon = PoolVector2Array( 17, 0, -16, -16, -16, 16 )
+ [node name="Points" type="Line2D" parent="Trail"]
+ z_index = -1
+ gradient = SubResource( 2 )
+-texture_mode = 256
+ joint_mode = 2
+ begin_cap_mode = 2
+ end_cap_mode = 2
+diff --git a/circle_jump/project.godot b/circle_jump/project.godot
+index dd03136..20087d2 100644
+--- a/circle_jump/project.godot
++++ b/circle_jump/project.godot
+@@ -8,26 +8,17 @@
+ 
+ config_version=4
+ 
+-_global_script_classes=[ {
+-"base": "Node",
+-"class": "Admob",
+-"language": "GDScript",
+-"path": "res://admob-lib/admob.gd"
+-} ]
+-_global_script_class_icons={
+-"Admob": "res://admob-lib/icon.png"
+-}
+-
+-[android]
+-
+-modules="org/godotengine/godot/GodotAdMob"
+-
+ [application]
+ 
+-config/name="circle_jump"
++config/name="Circle Jump"
++config/use_custom_user_dir=true
++config/custom_user_dir_name="circlejump.abmyii"
+ run/main_scene="res://Main.tscn"
+ config/icon="res://cj_icon_64.png"
+ config/quit_on_go_back=false
++boot_splash/show_image=false
++boot_splash/bg_color=Color( 0.07, 0.07, 0.15, 1 )
++run/low_processor_mode=true
+ 
+ [autoload]
+ 
+@@ -45,10 +36,12 @@ window/size/height=854
+ window/handheld/orientation="portrait"
+ window/stretch/mode="2d"
+ window/stretch/aspect="keep"
++window/size/test_width=420
++window/size/test_height=748
+ 
+ [input_devices]
+ 
+-pointing/emulate_touch_from_mouse=true
++pointing/emulate_mouse_from_touch=true
+ 
+ [rendering]
+ 
+diff --git a/circle_jump/settings.gd b/circle_jump/settings.gd
+index c94e9d1..df6287a 100644
+--- a/circle_jump/settings.gd
++++ b/circle_jump/settings.gd
+@@ -1,108 +1,124 @@
+ extends Node
+ 
+-var score_file = "user://highscores.save"
+-var settings_file = "user://settings.save"
++signal theme_changed
++
++const MAX_SCORES = 10
++const SCORE_FILE = "user://highscores.save"
++const SETTINGS_FILE = "user://settings.save"
++const THEME_NAMES = {
++	"NEON1": "Neon",
++	"NEON2": "Midnight",
++	"NEON3": "Sunset",
++	"PULSE": "Pulse"
++}
++
+ var enable_sound = false
+ var enable_music = false
+ var selected_theme = "NEON1"
+-
+ var theme
+-
+ var circles_per_level = 5
+ 
+ var color_schemes = {
+ 	"NEON1": {
+-		'background': Color8(50, 50, 70),
+-		'player_body': Color8(203, 255, 0),
+-		'player_trail': Color8(204, 0, 255),
+-		'circle_fill': Color8(255, 0, 110), 
+-		'circle_static': Color8(0, 255, 102),
+-		'circle_limited': Color8(204, 0, 255)
++		"background": Color8(18, 19, 38),
++		"player_body": Color8(203, 255, 0),
++		"player_trail": Color8(204, 100, 255),
++		"circle_fill": Color8(255, 50, 130),
++		"circle_static": Color8(0, 255, 145),
++		"circle_limited": Color8(210, 105, 255)
+ 	},
+ 	"NEON2": {
+-		'background': Color8(0, 0, 0),
+-		'player_body': Color8(246, 255, 0),
+-		'player_trail': Color8(255, 255, 255),
+-		'circle_fill': Color8(255, 0, 110),
+-		'circle_static': Color8(151, 255, 48),
+-		'circle_limited': Color8(127, 0, 255)
++		"background": Color8(9, 12, 19),
++		"player_body": Color8(246, 255, 0),
++		"player_trail": Color8(255, 255, 255),
++		"circle_fill": Color8(255, 0, 110),
++		"circle_static": Color8(151, 255, 48),
++		"circle_limited": Color8(171, 120, 255)
+ 	},
+ 	"NEON3": {
+-		'background': Color8(76, 84, 95),
+-		'player_body': Color8(255, 0, 187),
+-		'player_trail': Color8(255, 148, 0),
+-		'circle_fill': Color8(255, 148, 0),
+-		'circle_static': Color8(170, 255, 0),
+-		'circle_limited': Color8(204, 0, 255)
++		"background": Color8(38, 22, 42),
++		"player_body": Color8(255, 85, 200),
++		"player_trail": Color8(255, 148, 0),
++		"circle_fill": Color8(255, 148, 0),
++		"circle_static": Color8(255, 199, 110),
++		"circle_limited": Color8(237, 135, 255)
++	},
++	"PULSE": {
++		"background": Color8(9, 25, 42),
++		"player_body": Color8(252, 236, 160),
++		"player_trail": Color8(117, 176, 255),
++		"circle_fill": Color8(255, 153, 165),
++		"circle_static": Color8(94, 237, 243),
++		"circle_limited": Color8(255, 145, 172)
+ 	}
+ }
+ 
+-static func rand_weighted(weights):
+-	var sum = 0
+-	for weight in weights:
+-		sum += weight
+-	var num = rand_range(0, sum)
+-	for i in weights.size():
+-		if num < weights[i]:
+-			return i
+-		num -= weights[i]
+-		
+-var admob = null
+-#var real_ads = false
+-#var banner_top = false
+-## Fill these from your AdMob account:
+-#var ad_banner_id = ""
+-#var ad_interstitial_id = ""
+-var enable_ads = true setget set_enable_ads
+-var interstitial_rate = 0.2
+-
+-func change_theme(button):
+-	selected_theme = button.text
+-	theme = color_schemes[selected_theme]
+-	save_settings()
+-
+-	# Reinitialise to apply new colourscheme
+-	$"/root/Main"._ready()
+-	
+ func _ready():
+-	load_settings()
++	var file = File.new()
++	if open_saved_file(file, SETTINGS_FILE):
++		enable_sound = file.get_var() == true
++		enable_music = file.get_var() == true
++		var preferred_theme = file.get_var()
++		if preferred_theme is String and color_schemes.has(preferred_theme):
++			selected_theme = preferred_theme
++		file.close()
+ 	theme = color_schemes[selected_theme]
+ 
+-	var container = $"/root/Main/Screens/SettingsScreen/MarginContainer/VBoxContainer/VBoxContainer"
+-	var label = $"/root/Main/Screens/SettingsScreen/MarginContainer/VBoxContainer/VBoxContainer/Label"
+-	var font = label.get_font("font").duplicate()
+-	font.size = 20
++func open_saved_file(file, path):
++	if file.open(path, File.READ) == OK:
++		return true
++	# Standalone installations used Godot's default project data directory.
++	if OS.has_environment("APP_ID"):
++		return false
++	var data_dir = OS.get_user_data_dir().get_base_dir()
++	for legacy_dir in ["godot", "Godot"]:
++		var old_dir = data_dir.plus_file(legacy_dir).plus_file("app_userdata/circle_jump")
++		if file.open(old_dir.plus_file(path.get_file()), File.READ) == OK:
++			return true
++	return false
+ 
+-	for scheme in color_schemes:
+-		var button = ToolButton.new()
+-		
+-		button.text = scheme
+-		button.add_font_override("font", font)
+-		button.connect("pressed", self, "change_theme", [button])
+-		
+-		container.add_child(button)
+-
+-func set_enable_ads(value):
+-	enable_ads = value
+-	if enable_ads:
+-		admob.show_banner()
+-	if !enable_ads:
+-		admob.hide_banner()
++func change_theme(theme_id):
++	selected_theme = theme_id
++	theme = color_schemes[theme_id]
+ 	save_settings()
+-		
++	emit_signal("theme_changed")
++
+ func save_settings():
+-	var f = File.new()
+-	f.open(settings_file, File.WRITE)
+-	f.store_var(enable_sound)
+-	f.store_var(enable_music)
+-	f.store_var(selected_theme)
+-	f.close()
+-	
+-func load_settings():
+-	var f = File.new()
+-	if f.file_exists(settings_file):
+-		f.open(settings_file, File.READ)
+-		enable_sound = f.get_var()
+-		enable_music = f.get_var()
+-		selected_theme = f.get_var()
+-		f.close()
++	var file = File.new()
++	if file.open(SETTINGS_FILE + ".tmp", File.WRITE) != OK:
++		return
++	file.store_var(enable_sound)
++	file.store_var(enable_music)
++	file.store_var(selected_theme)
++	file.close()
++	Directory.new().rename(SETTINGS_FILE + ".tmp", SETTINGS_FILE)
++
++func load_scores():
++	var file = File.new()
++	var scores = []
++	if not open_saved_file(file, SCORE_FILE):
++		return scores
++	var data = file.get_var()
++	file.close()
++	if data is Array:
++		for entry in data:
++			if entry is Dictionary and entry.get("name") is String and entry.get("score") is int and entry.score > 0:
++				scores.append({"name": entry.name.substr(0, 18), "score": entry.score})
++	sort_scores(scores)
++	return scores
++
++func score_is_higher(first, second):
++	return first.score > second.score
++
++func sort_scores(scores):
++	scores.sort_custom(self, "score_is_higher")
++	if scores.size() > MAX_SCORES:
++		scores.resize(MAX_SCORES)
++
++func save_scores(scores):
++	var file = File.new()
++	if file.open(SCORE_FILE + ".tmp", File.WRITE) != OK:
++		return
++	file.store_var(scores)
++	file.close()
++	Directory.new().rename(SCORE_FILE + ".tmp", SCORE_FILE)
+diff --git a/click/circlejump.apparmor b/click/circlejump.apparmor
+index 4702e88..8e9b238 100644
+--- a/click/circlejump.apparmor
++++ b/click/circlejump.apparmor
+@@ -1,7 +1,6 @@
+ {
+     "policy_groups": [
+-        "audio",
+-        "keep-display-on"
++        "audio"
+     ],
+-    "policy_version": 20.04
++    "policy_version": "@APPARMOR_POLICY@"
+ }
+diff --git a/click/circlejump.desktop b/click/circlejump.desktop
+index 8ba2432..cefd732 100644
+--- a/click/circlejump.desktop
++++ b/click/circlejump.desktop
+@@ -1,9 +1,10 @@
+ [Desktop Entry]
+ Name=Circle Jump
+-Comment=An open source mobile game made with Godot.
+-Exec=godot --main-pack circle_jump.pck
++Comment=Jump between rings and keep your streak alive
++Exec=./start-circle-jump
+ Icon=icon.png
+ Terminal=false
+ Type=Application
+ X-Ubuntu-Touch=true
++X-Ubuntu-XMir-Enable=true
+ X-Ubuntu-Supported-Orientations=portrait
+diff --git a/click/licenses/GODOT-COPYRIGHT.txt b/click/licenses/GODOT-COPYRIGHT.txt
+new file mode 100644
+index 0000000..a00be74
+--- /dev/null
++++ b/click/licenses/GODOT-COPYRIGHT.txt
+@@ -0,0 +1,1660 @@
++# Exhaustive licensing information for files in the Godot Engine repository
++# =========================================================================
++#
++# This file aims at documenting the copyright and license for every source
++# file in the Godot Engine repository, and especially outline the files
++# whose license differs from the MIT/Expat license used by Godot Engine.
++#
++# It is written as a machine-readable format following the debian/copyright
++# specification. Globbing patterns (e.g. "Files: *") mean that they affect
++# all corresponding files (also recursively in subfolders), apart from those
++# with a more explicit copyright statement.
++#
++# Licenses are given with their debian/copyright short name (or SPDX identifier
++# if no standard short name exists) and are all included in plain text at the
++# end of this file (in alphabetical order).
++#
++# Disclaimer for thirdparty libraries:
++# ------------------------------------
++#
++# Licensing details for thirdparty libraries in the 'thirdparty/' directory
++# are given in summarized form, i.e. with only the "main" license described
++# in the library's license statement. Different licenses of single files or
++# code snippets in thirdparty libraries are not documented here.
++# For example:
++#   Files: ./thirdparty/zlib/
++#   Copyright: 1995-2017, Jean-loup Gailly and Mark Adler
++#   License: Zlib
++# The exact copyright for each file in that library *may* differ, and some
++# files or code snippets might be distributed under other compatible licenses
++# (e.g. a public domain dedication), but as far as Godot Engine is concerned
++# the library is considered as a whole under the Zlib license.
++#
++# Nota: When linking dynamically against thirdparty libraries instead of
++# building them into the Godot binary, you may remove the corresponding
++# license details from this file.
++
++-----------------------------------------------------------------------
++
++Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
++Upstream-Name: Godot Engine
++Upstream-Contact: Rémi Verschelde <contact@godotengine.org>
++Source: https://github.com/godotengine/godot
++
++Files: *
++Comment: Godot Engine
++Copyright: 2014-present, Godot Engine contributors.
++ 2007-2014, Juan Linietsky, Ariel Manzur.
++License: Expat
++
++Files: ./icon.png
++ ./icon.svg
++ ./logo.png
++ ./logo.svg
++Comment: Godot Engine logo
++Copyright: 2017, Andrea Calabró
++License: CC-BY-4.0
++
++Files: ./core/math/convex_hull.cpp
++ ./core/math/convex_hull.h
++Comment: Bullet Continuous Collision Detection and Physics Library
++Copyright: 2011, Ole Kniemeyer, MAXON, www.maxon.net
++ 2014-present, Godot Engine contributors.
++ 2007-2014, Juan Linietsky, Ariel Manzur.
++License: Expat and Zlib
++
++Files: ./modules/fbx/fbx_parser/
++Comment: Open Asset Import Library (FBX parser)
++Copyright: 2006-2020, assimp team
++ 2014-present, Godot Engine contributors.
++ 2007-2014, Juan Linietsky, Ariel Manzur.
++License: BSD-3-clause
++
++Files: ./platform/android/java/lib/aidl/com/android/vending/licensing/
++ ./platform/android/java/lib/res/layout/status_bar_ongoing_event_progress_bar.xml
++ ./platform/android/java/lib/src/com/google/android/vending/expansion/downloader/
++ ./platform/android/java/lib/src/com/google/android/vending/licensing/
++ ./platform/android/java/lib/src/org/godotengine/godot/input/InputManagerCompat.java
++ ./platform/android/java/lib/src/org/godotengine/godot/input/InputManagerV16.java
++Comment: The Android Open Source Project
++Copyright: 2008-2013, The Android Open Source Project
++License: Apache-2.0
++
++Files: ./platform/android/java/src/com/android/vending/licensing/util/Base64.java
++ ./platform/android/java/src/com/android/vending/licensing/util/Base64DecoderException.java
++Comment: The Android Open Source Project
++Copyright: 2002, Google Inc.
++License: Apache-2.0
++
++Files: ./platform/android/java/lib/src/org/godotengine/godot/utils/ProcessPhoenix.java
++Comment: ProcessPhoenix
++Copyright: 2015, Jake Wharton
++License: Apache-2.0
++
++Files: ./platform/android/power_android.cpp
++ ./platform/osx/power_osx.cpp
++ ./platform/windows/power_windows.cpp
++ ./platform/x11/power_x11.cpp
++Comment: Simple DirectMedia Layer
++Copyright: 1997-2017, Sam Lantinga
++ 2014-present, Godot Engine contributors.
++ 2007-2014, Juan Linietsky, Ariel Manzur.
++License: Expat and Zlib
++
++Files: ./scene/animation/easing_equations.h
++Comment: Robert Penner's Easing Functions
++Copyright: 2001, Robert Penner
++ 2014-present Godot Engine contributors.
++ 2007-2014 Juan Linietsky, Ariel Manzur.
++License: Expat
++
++Files: ./servers/physics/collision_solver_sat.cpp
++Comment: Open Dynamics Engine
++Copyright: 2001-2003, Russell L. Smith, Alen Ladavac, Nguyen Binh
++License: BSD-3-clause
++
++Files: ./servers/physics/gjk_epa.cpp
++ ./servers/physics/joints/generic_6dof_joint_sw.cpp
++ ./servers/physics/joints/generic_6dof_joint_sw.h
++ ./servers/physics/joints/hinge_joint_sw.cpp
++ ./servers/physics/joints/hinge_joint_sw.h
++ ./servers/physics/joints/jacobian_entry_sw.h
++ ./servers/physics/joints/pin_joint_sw.cpp
++ ./servers/physics/joints/pin_joint_sw.h
++ ./servers/physics/joints/slider_joint_sw.cpp
++ ./servers/physics/joints/slider_joint_sw.h
++ ./servers/physics/shape_sw.cpp
++ ./servers/physics/shape_sw.h
++Comment: Bullet Continuous Collision Detection and Physics Library
++Copyright: 2003-2008, Erwin Coumans
++ 2014-present, Godot Engine contributors.
++ 2007-2014, Juan Linietsky, Ariel Manzur.
++License: Expat and Zlib
++
++Files: ./servers/physics/joints/cone_twist_joint_sw.cpp
++ ./servers/physics/joints/cone_twist_joint_sw.h
++Comment: Bullet Continuous Collision Detection and Physics Library
++Copyright: 2007, Starbreeze Studios
++ 2014-present, Godot Engine contributors.
++ 2007-2014, Juan Linietsky, Ariel Manzur.
++License: Expat and Zlib
++
++Files: ./thirdparty/brotli/
++Comment: Brotli
++Copyright: 2009, 2010, 2013-2016 by the Brotli Authors.
++License: Expat
++
++Files: ./thirdparty/bullet/
++Comment: Bullet Continuous Collision Detection and Physics Library
++Copyright: 2003-2013, Erwin Coumans
++License: Zlib
++
++Files: ./thirdparty/certs/ca-certificates.crt
++Comment: CA certificates
++Copyright: Mozilla Contributors
++License: MPL-2.0
++
++Files: ./thirdparty/cvtt/
++Comment: Convection Texture Tools Stand-Alone Kernels
++Copyright: 2018, Eric Lasota
++ 2018, Microsoft Corp.
++License: Expat
++
++Files: ./thirdparty/embree/
++Comment: Embree
++Copyright: 2009-2021, Intel Corporation
++License: Apache-2.0
++
++Files: ./thirdparty/enet/
++Comment: ENet
++Copyright: 2002-2020, Lee Salzman
++License: Expat
++
++Files: ./thirdparty/etc2comp/
++Comment: Etc2Comp
++Copyright: 2015, Etc2Comp Authors
++License: Apache-2.0
++
++Files: ./thirdparty/fonts/DroidSans*.woff2
++Comment: DroidSans font
++Copyright: 2008, The Android Open Source Project
++License: Apache-2.0
++
++Files: ./thirdparty/fonts/NotoSans*.woff2
++Comment: Noto Sans font
++Copyright: 2012, Google Inc.
++License: OFL-1.1
++
++Files: ./thirdparty/fonts/Hack_Regular.woff2
++Comment: Hack font
++Copyright: 2018, Source Foundry Authors
++  2003, Bitstream Inc.
++License: Expat and Bitstream Vera Fonts Copyright
++
++Files: ./thirdparty/freetype/
++Comment: The FreeType Project
++Copyright: 1996-2022, David Turner, Robert Wilhelm, and Werner Lemberg.
++License: FTL
++
++Files: ./thirdparty/glad/
++Comment: glad
++Copyright: 2013-2020, David Herberth
++ 2007-2020 The Khronos Group Inc.
++License: Expat
++
++Files: ./thirdparty/jpeg-compressor/
++Comment: jpeg-compressor
++Copyright: 2012, Rich Geldreich
++License: public-domain or Apache-2.0
++
++Files: ./thirdparty/libogg/
++Comment: OggVorbis
++Copyright: 2002, Xiph.org Foundation
++License: BSD-3-clause
++
++Files: ./thirdparty/libpng/
++Comment: libpng
++Copyright: 1995-2024, The PNG Reference Library Authors.
++ 2018-2024, Cosmin Truta.
++ 2000-2002, 2004, 2006-2018 Glenn Randers-Pehrson.
++ 1996-1997, Andreas Dilger.
++ 1995-1996, Guy Eric Schalnat, Group 42, Inc.
++License: Zlib
++
++Files: ./thirdparty/libsimplewebm/
++Comment: libsimplewebm
++Copyright: 2016, Błażej Szczygieł
++License: Expat
++
++Files: ./thirdparty/libsimplewebm/libwebm/
++Comment: The WebM Project
++Copyright: 2010, Google Inc.
++License: BSD-3-clause
++
++Files: ./thirdparty/libtheora/
++Comment: OggTheora
++Copyright: 2002-2009, Xiph.org Foundation
++License: BSD-3-clause
++
++Files: ./thirdparty/libvorbis/
++Comment: OggVorbis
++Copyright: 2002-2015, Xiph.org Foundation
++License: BSD-3-clause
++
++Files: ./thirdparty/libvpx/
++Comment: The WebM Project
++Copyright: 2010, The WebM Project authors.
++License: BSD-3-clause
++
++Files: ./thirdparty/libvpx/third_party/android/cpu-features.c
++ ./thirdparty/libvpx/third_party/android/cpu-features.h
++Comment: The Android Open Source Project
++Copyright: 2010, The Android Open Source Project
++License: BSD-2-clause
++
++Files: ./thirdparty/libwebp/
++Comment: WebP codec
++Copyright: 2010, Google Inc.
++License: BSD-3-clause
++
++Files: ./thirdparty/mbedtls/
++Comment: Mbed TLS
++Copyright: The Mbed TLS Contributors
++License: Apache-2.0
++
++Files: ./thirdparty/minimp3/
++Comment: MiniMP3
++Copyright: lieff
++License: CC0-1.0
++
++Files: ./thirdparty/miniupnpc/
++Comment: MiniUPnP Project
++Copyright: 2005-2024, Thomas Bernard
++License: BSD-3-clause
++
++Files: ./thirdparty/minizip/
++Comment: MiniZip
++Copyright: 1998-2010, Gilles Vollant
++ 2007-2008, Even Rouault
++ 2009-2010, Mathias Svensson
++License: Zlib
++
++Files: ./thirdparty/misc/clipper.cpp
++ ./thirdparty/misc/clipper.hpp
++Comment: Clipper
++Copyright: 2010-2017, Angus Johnson
++License: BSL-1.0
++
++Files: ./thirdparty/misc/fastlz.c
++ ./thirdparty/misc/fastlz.h
++Comment: FastLZ
++Copyright: 2005-2020, Ariya Hidayat
++License: Expat
++
++Files: ./thirdparty/misc/hq2x.cpp
++ ./thirdparty/misc/hq2x.h
++Comment: hq2x implementation
++Copyright: 2016, Bruno Ribeiro
++License: Apache-2.0
++
++Files: ./thirdparty/misc/ifaddrs-android.cc
++ ./thirdparty/misc/ifaddrs-android.h
++Comment: libjingle
++Copyright: 2012-2013, Google Inc.
++License: BSD-3-clause
++
++Files: ./thirdparty/misc/mikktspace.c
++ ./thirdparty/misc/mikktspace.h
++Comment: Tangent Space Normal Maps implementation
++Copyright: 2011, Morten S. Mikkelsen
++License: Zlib
++
++Files: ./thirdparty/misc/open-simplex-noise.c
++ ./thirdparty/misc/open-simplex-noise.h
++Comment: OpenSimplex Noise
++Copyright: 2014, Stephen M. Cameron
++License: public-domain or Unlicense
++
++Files: ./thirdparty/misc/pcg.cpp
++ ./thirdparty/misc/pcg.h
++Comment: Minimal PCG32 implementation
++Copyright: 2014, M.E. O'Neill
++License: Apache-2.0
++
++Files: ./thirdparty/misc/smaz.c
++ ./thirdparty/misc/smaz.h
++Comment: SMAZ
++Copyright: 2006-2009, Salvatore Sanfilippo
++License: BSD-3-clause
++
++Files: ./thirdparty/misc/stb_vorbis.c
++Comment: stb libraries
++Copyright: Sean Barrett
++License: public-domain or Unlicense or Expat
++
++Files: ./thirdparty/misc/triangulator.cpp
++ ./thirdparty/misc/triangulator.h
++Comment: PolyPartition
++Copyright: 2011, Ivan Fratric
++License: Expat
++
++Files: ./thirdparty/misc/yuv2rgb.h
++Comment: YUV2RGB
++Copyright: 2008-2011, Robin Watts
++License: BSD-2-clause
++
++Files: ./thirdparty/nanosvg/
++Comment: NanoSVG
++Copyright: 2013-2014, Mikko Mononen
++License: Zlib
++
++Files: ./thirdparty/opus/
++Comment: Opus
++Copyright: 2001-2011, Xiph.Org, Skype Limited, Octasic,
++ Jean-Marc Valin, Timothy B. Terriberry,
++ CSIRO, Gregory Maxwell, Mark Borgerding,
++ Erik de Castro Lopo
++License: BSD-3-clause
++
++Files: ./thirdparty/pcre2/
++Comment: PCRE2
++Copyright: 1997-2022, University of Cambridge
++ 2009-2022, Zoltan Herczeg
++License: BSD-3-clause
++
++Files: ./thirdparty/pvrtccompressor/
++Comment: PvrTcCompressor
++Copyright: 2014, Jeffrey Lim.
++License: BSD-3-clause
++
++Files: ./thirdparty/recastnavigation/
++Comment: Recast
++Copyright: 2009, Mikko Mononen
++License: Zlib
++
++Files: ./thirdparty/rvo2/
++Comment: RVO2
++Copyright: 2016, University of North Carolina at Chapel Hill
++License: Apache-2.0
++
++Files: ./thirdparty/squish/
++Comment: libSquish
++Copyright: 2006, Simon Brown
++License: Expat
++
++Files: ./thirdparty/tinyexr/
++Comment: TinyEXR
++Copyright: 2014-2021, Syoyo Fujita
++  2002, Industrial Light & Magic, a division of Lucas Digital Ltd. LLC
++License: BSD-3-clause
++
++Files: ./thirdparty/vhacd/
++Comment: V-HACD
++Copyright: 2011, Khaled Mamou
++  2003-2009, Erwin Coumans
++License: BSD-3-clause
++
++Files: ./thirdparty/wslay/
++Comment: Wslay
++Copyright: 2011, 2012, 2015, Tatsuhiro Tsujikawa
++License: Expat
++
++Files: ./thirdparty/xatlas/
++Comment: xatlas
++Copyright: 2018-2020, Jonathan Young
++  2013, Thekla, Inc
++  2006, NVIDIA Corporation, Ignacio Castano
++License: Expat
++
++Files: ./thirdparty/zlib/
++Comment: zlib
++Copyright: 1995-2024, Jean-loup Gailly and Mark Adler
++License: Zlib
++
++Files: ./thirdparty/zstd/
++Comment: Zstandard
++Copyright: Meta Platforms, Inc. and affiliates.
++License: BSD-3-clause
++
++
++
++License: Apache-2.0
++ Licensed under the Apache License, Version 2.0 (the "License");
++ you may not use this file except in compliance with the License.
++ You may obtain a copy of the License at
++ .
++     http://www.apache.org/licenses/LICENSE-2.0
++ .
++ Unless required by applicable law or agreed to in writing, software
++ distributed under the License is distributed on an "AS IS" BASIS,
++ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ See the License for the specific language governing permissions and
++ limitations under the License.
++
++License: Bitstream Vera Fonts Copyright
++ Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a
++ trademark of Bitstream, Inc.
++ .
++ Permission is hereby granted, free of charge, to any person obtaining a copy of
++ the fonts accompanying this license ("Fonts") and associated documentation
++ files (the "Font Software"), to reproduce and distribute the Font Software,
++ including without limitation the rights to use, copy, merge, publish,
++ distribute, and/or sell copies of the Font Software, and to permit persons to
++ whom the Font Software is furnished to do so, subject to the following
++ conditions:
++ .
++ The above copyright and trademark notices and this permission notice shall be
++ included in all copies of one or more of the Font Software typefaces.
++ .
++ The Font Software may be modified, altered, or added to, and in particular the
++ designs of glyphs or characters in the Fonts may be modified and additional
++ glyphs or characters may be added to the Fonts, only if the fonts are renamed
++ to names not containing either the words "Bitstream" or the word "Vera".
++ .
++ This License becomes null and void to the extent applicable to Fonts or Font
++ Software that has been modified and is distributed under the "Bitstream Vera"
++ names.
++ .
++ The Font Software may be sold as part of a larger software package but no copy
++ of one or more of the Font Software typefaces may be sold by itself.
++ .
++ THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
++ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
++ TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME FOUNDATION
++ BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING ANY GENERAL,
++ SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, WHETHER IN AN ACTION
++ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF THE USE OR INABILITY TO
++ USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE FONT SOFTWARE.
++ .
++ Except as contained in this notice, the names of GNOME, the GNOME Foundation,
++ and Bitstream Inc., shall not be used in advertising or otherwise to promote
++ the sale, use or other dealings in this Font Software without prior written
++ authorization from the GNOME Foundation or Bitstream Inc., respectively. For
++ further information, contact: fonts at gnome dot org.
++
++License: BSD-2-clause
++ Redistribution and use in source and binary forms, with or without
++ modification, are permitted provided that the following conditions are met:
++ .
++ * Redistributions of source code must retain the above copyright notice, this
++   list of conditions and the following disclaimer.
++ .
++ * Redistributions in binary form must reproduce the above copyright notice,
++   this list of conditions and the following disclaimer in the documentation
++   and/or other materials provided with the distribution.
++ .
++ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
++ ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
++ WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
++ DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
++ FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
++ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
++ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++
++License: BSD-3-clause
++ Redistribution and use in source and binary forms, with or without
++ modification, are permitted provided that the following conditions
++ are met:
++ .
++ 1. Redistributions of source code must retain the above copyright
++    notice, this list of conditions and the following disclaimer.
++ .
++ 2. Redistributions in binary form must reproduce the above copyright
++    notice, this list of conditions and the following disclaimer in the
++    documentation and/or other materials provided with the distribution.
++ .
++ 3. Neither the name of the copyright holder nor the names of its
++    contributors may be used to endorse or promote products derived from
++    this software without specific prior written permission.
++ .
++ THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
++ ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
++ FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
++ OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
++ HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
++ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ SUCH DAMAGE.
++
++License: BSL-1.0
++ Boost Software License - Version 1.0 - August 17th, 2003
++ .
++ Permission is hereby granted, free of charge, to any person or organization
++ obtaining a copy of the software and accompanying documentation covered by
++ this license (the "Software") to use, reproduce, display, distribute,
++ execute, and transmit the Software, and to prepare derivative works of the
++ Software, and to permit third-parties to whom the Software is furnished to
++ do so, all subject to the following:
++ .
++ The copyright notices in the Software and this entire statement, including
++ the above license grant, this restriction and the following disclaimer,
++ must be included in all copies of the Software, in whole or in part, and
++ all derivative works of the Software, unless such copies or derivative
++ works are solely in the form of machine-executable object code generated by
++ a source language processor.
++ .
++ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
++ SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
++ FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
++ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++ DEALINGS IN THE SOFTWARE.
++
++License: CC0-1.0
++ CC0 1.0 Universal
++ .
++ Statement of Purpose
++ .
++ The laws of most jurisdictions throughout the world automatically confer
++ exclusive Copyright and Related Rights (defined below) upon the creator and
++ subsequent owner(s) (each and all, an "owner") of an original work of
++ authorship and/or a database (each, a "Work").
++ .
++ Certain owners wish to permanently relinquish those rights to a Work for the
++ purpose of contributing to a commons of creative, cultural and scientific
++ works ("Commons") that the public can reliably and without fear of later
++ claims of infringement build upon, modify, incorporate in other works, reuse
++ and redistribute as freely as possible in any form whatsoever and for any
++ purposes, including without limitation commercial purposes. These owners may
++ contribute to the Commons to promote the ideal of a free culture and the
++ further production of creative, cultural and scientific works, or to gain
++ reputation or greater distribution for their Work in part through the use and
++ efforts of others.
++ .
++ For these and/or other purposes and motivations, and without any expectation
++ of additional consideration or compensation, the person associating CC0 with a
++ Work (the "Affirmer"), to the extent that he or she is an owner of Copyright
++ and Related Rights in the Work, voluntarily elects to apply CC0 to the Work
++ and publicly distribute the Work under its terms, with knowledge of his or her
++ Copyright and Related Rights in the Work and the meaning and intended legal
++ effect of CC0 on those rights.
++ .
++ 1. Copyright and Related Rights. A Work made available under CC0 may be
++ protected by copyright and related or neighboring rights ("Copyright and
++ Related Rights"). Copyright and Related Rights include, but are not limited
++ to, the following:
++ .
++ i. the right to reproduce, adapt, distribute, perform, display, communicate,
++ and translate a Work;
++ .
++ ii. moral rights retained by the original author(s) and/or performer(s);
++ .
++ iii. publicity and privacy rights pertaining to a person's image or likeness
++ depicted in a Work;
++ .
++ iv. rights protecting against unfair competition in regards to a Work,
++ subject to the limitations in paragraph 4(a), below;
++ .
++ v. rights protecting the extraction, dissemination, use and reuse of data in
++ a Work;
++ .
++ vi. database rights (such as those arising under Directive 96/9/EC of the
++ European Parliament and of the Council of 11 March 1996 on the legal
++ protection of databases, and under any national implementation thereof,
++ including any amended or successor version of such directive); and
++ .
++ vii. other similar, equivalent or corresponding rights throughout the world
++ based on applicable law or treaty, and any national implementations thereof.
++ .
++ 2. Waiver. To the greatest extent permitted by, but not in contravention of,
++ applicable law, Affirmer hereby overtly, fully, permanently, irrevocably and
++ unconditionally waives, abandons, and surrenders all of Affirmer's Copyright
++ and Related Rights and associated claims and causes of action, whether now
++ known or unknown (including existing as well as future claims and causes of
++ action), in the Work (i) in all territories worldwide, (ii) for the maximum
++ duration provided by applicable law or treaty (including future time
++ extensions), (iii) in any current or future medium and for any number of
++ copies, and (iv) for any purpose whatsoever, including without limitation
++ commercial, advertising or promotional purposes (the "Waiver"). Affirmer makes
++ the Waiver for the benefit of each member of the public at large and to the
++ detriment of Affirmer's heirs and successors, fully intending that such Waiver
++ shall not be subject to revocation, rescission, cancellation, termination, or
++ any other legal or equitable action to disrupt the quiet enjoyment of the Work
++ by the public as contemplated by Affirmer's express Statement of Purpose.
++ .
++ 3. Public License Fallback. Should any part of the Waiver for any reason be
++ judged legally invalid or ineffective under applicable law, then the Waiver
++ shall be preserved to the maximum extent permitted taking into account
++ Affirmer's express Statement of Purpose. In addition, to the extent the Waiver
++ is so judged Affirmer hereby grants to each affected person a royalty-free,
++ non transferable, non sublicensable, non exclusive, irrevocable and
++ unconditional license to exercise Affirmer's Copyright and Related Rights in
++ the Work (i) in all territories worldwide, (ii) for the maximum duration
++ provided by applicable law or treaty (including future time extensions), (iii)
++ in any current or future medium and for any number of copies, and (iv) for any
++ purpose whatsoever, including without limitation commercial, advertising or
++ promotional purposes (the "License"). The License shall be deemed effective as
++ of the date CC0 was applied by Affirmer to the Work. Should any part of the
++ License for any reason be judged legally invalid or ineffective under
++ applicable law, such partial invalidity or ineffectiveness shall not
++ invalidate the remainder of the License, and in such case Affirmer hereby
++ affirms that he or she will not (i) exercise any of his or her remaining
++ Copyright and Related Rights in the Work or (ii) assert any associated claims
++ and causes of action with respect to the Work, in either case contrary to
++ Affirmer's express Statement of Purpose.
++ .
++ 4. Limitations and Disclaimers.
++ .
++ a. No trademark or patent rights held by Affirmer are waived, abandoned,
++ surrendered, licensed or otherwise affected by this document.
++ .
++ b. Affirmer offers the Work as-is and makes no representations or warranties
++ of any kind concerning the Work, express, implied, statutory or otherwise,
++ including without limitation warranties of title, merchantability, fitness
++ for a particular purpose, non infringement, or the absence of latent or
++ other defects, accuracy, or the present or absence of errors, whether or not
++ discoverable, all to the greatest extent permissible under applicable law.
++ .
++ c. Affirmer disclaims responsibility for clearing rights of other persons
++ that may apply to the Work or any use thereof, including without limitation
++ any person's Copyright and Related Rights in the Work. Further, Affirmer
++ disclaims responsibility for obtaining any necessary consents, permissions
++ or other rights required for any use of the Work.
++ .
++ d. Affirmer understands and acknowledges that Creative Commons is not a
++ party to this document and has no duty or obligation with respect to this
++ CC0 or use of the Work.
++
++License: CC-BY-4.0
++ Creative Commons Attribution 4.0 International Public License
++ .
++ By exercising the Licensed Rights (defined below), You accept and agree
++ to be bound by the terms and conditions of this Creative Commons
++ Attribution 4.0 International Public License ("Public
++ License"). To the extent this Public License may be interpreted as a
++ contract, You are granted the Licensed Rights in consideration of Your
++ acceptance of these terms and conditions, and the Licensor grants You
++ such rights in consideration of benefits the Licensor receives from
++ making the Licensed Material available under these terms and
++ conditions.
++ .
++ Section 1 -- Definitions.
++ .
++ a. Adapted Material means material subject to Copyright and Similar
++ Rights that is derived from or based upon the Licensed Material
++ and in which the Licensed Material is translated, altered,
++ arranged, transformed, or otherwise modified in a manner requiring
++ permission under the Copyright and Similar Rights held by the
++ Licensor. For purposes of this Public License, where the Licensed
++ Material is a musical work, performance, or sound recording,
++ Adapted Material is always produced where the Licensed Material is
++ synched in timed relation with a moving image.
++ .
++ b. Adapter's License means the license You apply to Your Copyright
++ and Similar Rights in Your contributions to Adapted Material in
++ accordance with the terms and conditions of this Public License.
++ .
++ c. Copyright and Similar Rights means copyright and/or similar rights
++ closely related to copyright including, without limitation,
++ performance, broadcast, sound recording, and Sui Generis Database
++ Rights, without regard to how the rights are labeled or
++ categorized. For purposes of this Public License, the rights
++ specified in Section 2(b)(1)-(2) are not Copyright and Similar
++ Rights.
++ .
++ d. Effective Technological Measures means those measures that, in the
++ absence of proper authority, may not be circumvented under laws
++ fulfilling obligations under Article 11 of the WIPO Copyright
++ Treaty adopted on December 20, 1996, and/or similar international
++ agreements.
++ .
++ e. Exceptions and Limitations means fair use, fair dealing, and/or
++ any other exception or limitation to Copyright and Similar Rights
++ that applies to Your use of the Licensed Material.
++ .
++ f. Licensed Material means the artistic or literary work, database,
++ or other material to which the Licensor applied this Public
++ License.
++ .
++ g. Licensed Rights means the rights granted to You subject to the
++ terms and conditions of this Public License, which are limited to
++ all Copyright and Similar Rights that apply to Your use of the
++ Licensed Material and that the Licensor has authority to license.
++ .
++ h. Licensor means the individual(s) or entity(ies) granting rights
++ under this Public License.
++ .
++ i. Share means to provide material to the public by any means or
++ process that requires permission under the Licensed Rights, such
++ as reproduction, public display, public performance, distribution,
++ dissemination, communication, or importation, and to make material
++ available to the public including in ways that members of the
++ public may access the material from a place and at a time
++ individually chosen by them.
++ .
++ j. Sui Generis Database Rights means rights other than copyright
++ resulting from Directive 96/9/EC of the European Parliament and of
++ the Council of 11 March 1996 on the legal protection of databases,
++ as amended and/or succeeded, as well as other essentially
++ equivalent rights anywhere in the world.
++ .
++ k. You means the individual or entity exercising the Licensed Rights
++ under this Public License. Your has a corresponding meaning.
++ .
++ Section 2 -- Scope.
++ .
++ a. License grant.
++ .
++ 1. Subject to the terms and conditions of this Public License,
++ the Licensor hereby grants You a worldwide, royalty-free,
++ non-sublicensable, non-exclusive, irrevocable license to
++ exercise the Licensed Rights in the Licensed Material to:
++ .
++ a. reproduce and Share the Licensed Material, in whole or
++ in part; and
++ .
++ b. produce, reproduce, and Share Adapted Material.
++ .
++ 2. Exceptions and Limitations. For the avoidance of doubt, where
++ Exceptions and Limitations apply to Your use, this Public
++ License does not apply, and You do not need to comply with
++ its terms and conditions.
++ .
++ 3. Term. The term of this Public License is specified in Section
++ 6(a).
++ .
++ 4. Media and formats; technical modifications allowed. The
++ Licensor authorizes You to exercise the Licensed Rights in
++ all media and formats whether now known or hereafter created,
++ and to make technical modifications necessary to do so. The
++ Licensor waives and/or agrees not to assert any right or
++ authority to forbid You from making technical modifications
++ necessary to exercise the Licensed Rights, including
++ technical modifications necessary to circumvent Effective
++ Technological Measures. For purposes of this Public License,
++ simply making modifications authorized by this Section 2(a)
++ (4) never produces Adapted Material.
++ .
++ 5. Downstream recipients.
++ .
++ a. Offer from the Licensor -- Licensed Material. Every
++ recipient of the Licensed Material automatically
++ receives an offer from the Licensor to exercise the
++ Licensed Rights under the terms and conditions of this
++ Public License.
++ .
++ b. No downstream restrictions. You may not offer or impose
++ any additional or different terms or conditions on, or
++ apply any Effective Technological Measures to, the
++ Licensed Material if doing so restricts exercise of the
++ Licensed Rights by any recipient of the Licensed
++ Material.
++ .
++ 6. No endorsement. Nothing in this Public License constitutes or
++ may be construed as permission to assert or imply that You
++ are, or that Your use of the Licensed Material is, connected
++ with, or sponsored, endorsed, or granted official status by,
++ the Licensor or others designated to receive attribution as
++ provided in Section 3(a)(1)(A)(i).
++ .
++ b. Other rights.
++ .
++ 1. Moral rights, such as the right of integrity, are not
++ licensed under this Public License, nor are publicity,
++ privacy, and/or other similar personality rights; however, to
++ the extent possible, the Licensor waives and/or agrees not to
++ assert any such rights held by the Licensor to the limited
++ extent necessary to allow You to exercise the Licensed
++ Rights, but not otherwise.
++ .
++ 2. Patent and trademark rights are not licensed under this
++ Public License.
++ .
++ 3. To the extent possible, the Licensor waives any right to
++ collect royalties from You for the exercise of the Licensed
++ Rights, whether directly or through a collecting society
++ under any voluntary or waivable statutory or compulsory
++ licensing scheme. In all other cases the Licensor expressly
++ reserves any right to collect such royalties.
++ .
++ Section 3 -- License Conditions.
++ .
++ Your exercise of the Licensed Rights is expressly made subject to the
++ following conditions.
++ .
++ a. Attribution.
++ .
++ 1. If You Share the Licensed Material (including in modified
++ form), You must:
++ .
++ a. retain the following if it is supplied by the Licensor
++ with the Licensed Material:
++ .
++ i. identification of the creator(s) of the Licensed
++ Material and any others designated to receive
++ attribution, in any reasonable manner requested by
++ the Licensor (including by pseudonym if
++ designated);
++ .
++ ii. a copyright notice;
++ .
++ iii. a notice that refers to this Public License;
++ .
++ iv. a notice that refers to the disclaimer of
++ warranties;
++ .
++ v. a URI or hyperlink to the Licensed Material to the
++ extent reasonably practicable;
++ .
++ b. indicate if You modified the Licensed Material and
++ retain an indication of any previous modifications; and
++ .
++ c. indicate the Licensed Material is licensed under this
++ Public License, and include the text of, or the URI or
++ hyperlink to, this Public License.
++ .
++ 2. You may satisfy the conditions in Section 3(a)(1) in any
++ reasonable manner based on the medium, means, and context in
++ which You Share the Licensed Material. For example, it may be
++ reasonable to satisfy the conditions by providing a URI or
++ hyperlink to a resource that includes the required
++ information.
++ .
++ 3. If requested by the Licensor, You must remove any of the
++ information required by Section 3(a)(1)(A) to the extent
++ reasonably practicable.
++ .
++ 4. If You Share Adapted Material You produce, the Adapter's
++ License You apply must not prevent recipients of the Adapted
++ Material from complying with this Public License.
++ .
++ Section 4 -- Sui Generis Database Rights.
++ .
++ Where the Licensed Rights include Sui Generis Database Rights that
++ apply to Your use of the Licensed Material:
++ .
++ a. for the avoidance of doubt, Section 2(a)(1) grants You the right
++ to extract, reuse, reproduce, and Share all or a substantial
++ portion of the contents of the database;
++ .
++ b. if You include all or a substantial portion of the database
++ contents in a database in which You have Sui Generis Database
++ Rights, then the database in which You have Sui Generis Database
++ Rights (but not its individual contents) is Adapted Material; and
++ .
++ c. You must comply with the conditions in Section 3(a) if You Share
++ all or a substantial portion of the contents of the database.
++ .
++ For the avoidance of doubt, this Section 4 supplements and does not
++ replace Your obligations under this Public License where the Licensed
++ Rights include other Copyright and Similar Rights.
++ .
++ Section 5 -- Disclaimer of Warranties and Limitation of Liability.
++ .
++ a. UNLESS OTHERWISE SEPARATELY UNDERTAKEN BY THE LICENSOR, TO THE
++ EXTENT POSSIBLE, THE LICENSOR OFFERS THE LICENSED MATERIAL AS-IS
++ AND AS-AVAILABLE, AND MAKES NO REPRESENTATIONS OR WARRANTIES OF
++ ANY KIND CONCERNING THE LICENSED MATERIAL, WHETHER EXPRESS,
++ IMPLIED, STATUTORY, OR OTHER. THIS INCLUDES, WITHOUT LIMITATION,
++ WARRANTIES OF TITLE, MERCHANTABILITY, FITNESS FOR A PARTICULAR
++ PURPOSE, NON-INFRINGEMENT, ABSENCE OF LATENT OR OTHER DEFECTS,
++ ACCURACY, OR THE PRESENCE OR ABSENCE OF ERRORS, WHETHER OR NOT
++ KNOWN OR DISCOVERABLE. WHERE DISCLAIMERS OF WARRANTIES ARE NOT
++ ALLOWED IN FULL OR IN PART, THIS DISCLAIMER MAY NOT APPLY TO YOU.
++ .
++ b. TO THE EXTENT POSSIBLE, IN NO EVENT WILL THE LICENSOR BE LIABLE
++ TO YOU ON ANY LEGAL THEORY (INCLUDING, WITHOUT LIMITATION,
++ NEGLIGENCE) OR OTHERWISE FOR ANY DIRECT, SPECIAL, INDIRECT,
++ INCIDENTAL, CONSEQUENTIAL, PUNITIVE, EXEMPLARY, OR OTHER LOSSES,
++ COSTS, EXPENSES, OR DAMAGES ARISING OUT OF THIS PUBLIC LICENSE OR
++ USE OF THE LICENSED MATERIAL, EVEN IF THE LICENSOR HAS BEEN
++ ADVISED OF THE POSSIBILITY OF SUCH LOSSES, COSTS, EXPENSES, OR
++ DAMAGES. WHERE A LIMITATION OF LIABILITY IS NOT ALLOWED IN FULL OR
++ IN PART, THIS LIMITATION MAY NOT APPLY TO YOU.
++ .
++ c. The disclaimer of warranties and limitation of liability provided
++ above shall be interpreted in a manner that, to the extent
++ possible, most closely approximates an absolute disclaimer and
++ waiver of all liability.
++ .
++ Section 6 -- Term and Termination.
++ .
++ a. This Public License applies for the term of the Copyright and
++ Similar Rights licensed here. However, if You fail to comply with
++ this Public License, then Your rights under this Public License
++ terminate automatically.
++ .
++ b. Where Your right to use the Licensed Material has terminated under
++ Section 6(a), it reinstates:
++ .
++ 1. automatically as of the date the violation is cured, provided
++ it is cured within 30 days of Your discovery of the
++ violation; or
++ .
++ 2. upon express reinstatement by the Licensor.
++ .
++ For the avoidance of doubt, this Section 6(b) does not affect any
++ right the Licensor may have to seek remedies for Your violations
++ of this Public License.
++ .
++ c. For the avoidance of doubt, the Licensor may also offer the
++ Licensed Material under separate terms or conditions or stop
++ distributing the Licensed Material at any time; however, doing so
++ will not terminate this Public License.
++ .
++ d. Sections 1, 5, 6, 7, and 8 survive termination of this Public
++ License.
++ .
++ Section 7 -- Other Terms and Conditions.
++ .
++ a. The Licensor shall not be bound by any additional or different
++ terms or conditions communicated by You unless expressly agreed.
++ .
++ b. Any arrangements, understandings, or agreements regarding the
++ Licensed Material not stated herein are separate from and
++ independent of the terms and conditions of this Public License.
++ .
++ Section 8 -- Interpretation.
++ .
++ a. For the avoidance of doubt, this Public License does not, and
++ shall not be interpreted to, reduce, limit, restrict, or impose
++ conditions on any use of the Licensed Material that could lawfully
++ be made without permission under this Public License.
++ .
++ b. To the extent possible, if any provision of this Public License is
++ deemed unenforceable, it shall be automatically reformed to the
++ minimum extent necessary to make it enforceable. If the provision
++ cannot be reformed, it shall be severed from this Public License
++ without affecting the enforceability of the remaining terms and
++ conditions.
++ .
++ c. No term or condition of this Public License will be waived and no
++ failure to comply consented to unless expressly agreed to by the
++ Licensor.
++ .
++ d. Nothing in this Public License constitutes or may be interpreted
++ as a limitation upon, or waiver of, any privileges and immunities
++ that apply to the Licensor or You, including from the legal
++ processes of any jurisdiction or authority.
++
++License: Expat
++ Permission is hereby granted, free of charge, to any person obtaining
++ a copy of this software and associated documentation files (the
++ "Software"), to deal in the Software without restriction, including
++ without limitation the rights to use, copy, modify, merge, publish,
++ distribute, sublicense, and/or sell copies of the Software, and to
++ permit persons to whom the Software is furnished to do so, subject to
++ the following conditions:
++ .
++ The above copyright notice and this permission notice shall be
++ included in all copies or substantial portions of the Software.
++ .
++ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++ EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
++ MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
++ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
++ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
++ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
++ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++License: FTL
++                    The FreeType Project LICENSE
++                    ----------------------------
++ .
++                            2000-Feb-08
++ .
++                       Copyright 1996-2000 by
++          David Turner, Robert Wilhelm, and Werner Lemberg
++ .
++ .
++ .
++ Introduction
++ ============
++ .
++ The FreeType  Project is distributed in  several archive packages;
++ some of them may contain, in addition to the FreeType font engine,
++ various tools and  contributions which rely on, or  relate to, the
++ FreeType Project.
++ .
++ This  license applies  to all  files found  in such  packages, and
++ which do not  fall under their own explicit  license.  The license
++ affects  thus  the  FreeType   font  engine,  the  test  programs,
++ documentation and makefiles, at the very least.
++ .
++ This  license   was  inspired  by  the  BSD,   Artistic,  and  IJG
++ (Independent JPEG  Group) licenses, which  all encourage inclusion
++ and  use of  free  software in  commercial  and freeware  products
++ alike.  As a consequence, its main points are that:
++ .
++   o We don't promise that this software works. However, we will be
++     interested in any kind of bug reports. (`as is' distribution)
++ .
++   o You can  use this software for whatever you  want, in parts or
++     full form, without having to pay us. (`royalty-free' usage)
++ .
++   o You may not pretend that  you wrote this software.  If you use
++     it, or  only parts of it,  in a program,  you must acknowledge
++     somewhere  in  your  documentation  that  you  have  used  the
++     FreeType code. (`credits')
++ .
++ We  specifically  permit  and  encourage  the  inclusion  of  this
++ software, with  or without modifications,  in commercial products.
++ We  disclaim  all warranties  covering  The  FreeType Project  and
++ assume no liability related to The FreeType Project.
++ .
++ .
++ Legal Terms
++ ===========
++ .
++ 0. Definitions
++ --------------
++ .
++ Throughout this license,  the terms `package', `FreeType Project',
++ and  `FreeType  archive' refer  to  the  set  of files  originally
++ distributed  by the  authors  (David Turner,  Robert Wilhelm,  and
++ Werner Lemberg) as the `FreeType Project', be they named as alpha,
++ beta or final release.
++ .
++ `You' refers to  the licensee, or person using  the project, where
++ `using' is a generic term including compiling the project's source
++ code as  well as linking it  to form a  `program' or `executable'.
++ This  program is  referred to  as  `a program  using the  FreeType
++ engine'.
++ .
++ This  license applies  to all  files distributed  in  the original
++ FreeType  Project,   including  all  source   code,  binaries  and
++ documentation,  unless  otherwise  stated   in  the  file  in  its
++ original, unmodified form as  distributed in the original archive.
++ If you are  unsure whether or not a particular  file is covered by
++ this license, you must contact us to verify this.
++ .
++ The FreeType  Project is copyright (C) 1996-2000  by David Turner,
++ Robert Wilhelm, and Werner Lemberg.  All rights reserved except as
++ specified below.
++ .
++ 1. No Warranty
++ --------------
++ .
++ THE FREETYPE PROJECT  IS PROVIDED `AS IS' WITHOUT  WARRANTY OF ANY
++ KIND, EITHER  EXPRESS OR IMPLIED,  INCLUDING, BUT NOT  LIMITED TO,
++ WARRANTIES  OF  MERCHANTABILITY   AND  FITNESS  FOR  A  PARTICULAR
++ PURPOSE.  IN NO EVENT WILL ANY OF THE AUTHORS OR COPYRIGHT HOLDERS
++ BE LIABLE  FOR ANY DAMAGES CAUSED  BY THE USE OR  THE INABILITY TO
++ USE, OF THE FREETYPE PROJECT.
++ .
++ 2. Redistribution
++ -----------------
++ .
++ This  license  grants  a  worldwide, royalty-free,  perpetual  and
++ irrevocable right  and license to use,  execute, perform, compile,
++ display,  copy,   create  derivative  works   of,  distribute  and
++ sublicense the  FreeType Project (in  both source and  object code
++ forms)  and  derivative works  thereof  for  any  purpose; and  to
++ authorize others  to exercise  some or all  of the  rights granted
++ herein, subject to the following conditions:
++ .
++   o Redistribution  of source code  must retain this  license file
++     (`LICENSE.TXT') unaltered; any additions, deletions or changes
++     to   the  original   files  must   be  clearly   indicated  in
++     accompanying  documentation.   The  copyright notices  of  the
++     unaltered, original  files must be preserved in  all copies of
++     source files.
++ .
++   o Redistribution in binary form must provide a  disclaimer  that
++     states  that  the software is based in part of the work of the
++     FreeType Team,  in  the  distribution  documentation.  We also
++     encourage you to put an URL to the FreeType web page  in  your
++     documentation, though this isn't mandatory.
++ .
++ These conditions  apply to any  software derived from or  based on
++ the FreeType Project,  not just the unmodified files.   If you use
++ our work, you  must acknowledge us.  However, no  fee need be paid
++ to us.
++ .
++ 3. Advertising
++ --------------
++ .
++ Neither the  FreeType authors and  contributors nor you  shall use
++ the name of the  other for commercial, advertising, or promotional
++ purposes without specific prior written permission.
++ .
++ We suggest,  but do not require, that  you use one or  more of the
++ following phrases to refer  to this software in your documentation
++ or advertising  materials: `FreeType Project',  `FreeType Engine',
++ `FreeType library', or `FreeType Distribution'.
++ .
++ As  you have  not signed  this license,  you are  not  required to
++ accept  it.   However,  as  the FreeType  Project  is  copyrighted
++ material, only  this license, or  another one contracted  with the
++ authors, grants you  the right to use, distribute,  and modify it.
++ Therefore,  by  using,  distributing,  or modifying  the  FreeType
++ Project, you indicate that you understand and accept all the terms
++ of this license.
++ .
++ 4. Contacts
++ -----------
++ .
++ There are two mailing lists related to FreeType:
++ .
++   o freetype@freetype.org
++ .
++     Discusses general use and applications of FreeType, as well as
++     future and  wanted additions to the  library and distribution.
++     If  you are looking  for support,  start in  this list  if you
++     haven't found anything to help you in the documentation.
++ .
++   o devel@freetype.org
++ .
++     Discusses bugs,  as well  as engine internals,  design issues,
++     specific licenses, porting, etc.
++ .
++   o http://www.freetype.org
++ .
++     Holds the current  FreeType web page, which will  allow you to
++     download  our  latest  development  version  and  read  online
++     documentation.
++ .
++ You can also contact us individually at:
++ .
++   David Turner      <david.turner@freetype.org>
++   Robert Wilhelm    <robert.wilhelm@freetype.org>
++   Werner Lemberg    <werner.lemberg@freetype.org>
++
++License: MPL-2.0
++ Mozilla Public License Version 2.0
++ ==================================
++ .
++ 1. Definitions
++ --------------
++ .
++ 1.1. "Contributor"
++     means each individual or legal entity that creates, contributes to
++     the creation of, or owns Covered Software.
++ .
++ 1.2. "Contributor Version"
++     means the combination of the Contributions of others (if any) used
++     by a Contributor and that particular Contributor's Contribution.
++ .
++ 1.3. "Contribution"
++     means Covered Software of a particular Contributor.
++ .
++ 1.4. "Covered Software"
++     means Source Code Form to which the initial Contributor has attached
++     the notice in Exhibit A, the Executable Form of such Source Code
++     Form, and Modifications of such Source Code Form, in each case
++     including portions thereof.
++ .
++ 1.5. "Incompatible With Secondary Licenses"
++     means
++ .
++     (a) that the initial Contributor has attached the notice described
++         in Exhibit B to the Covered Software; or
++ .
++     (b) that the Covered Software was made available under the terms of
++         version 1.1 or earlier of the License, but not also under the
++         terms of a Secondary License.
++ .
++ 1.6. "Executable Form"
++     means any form of the work other than Source Code Form.
++ .
++ 1.7. "Larger Work"
++     means a work that combines Covered Software with other material, in
++     a separate file or files, that is not Covered Software.
++ .
++ 1.8. "License"
++     means this document.
++ .
++ 1.9. "Licensable"
++     means having the right to grant, to the maximum extent possible,
++     whether at the time of the initial grant or subsequently, any and
++     all of the rights conveyed by this License.
++ .
++ 1.10. "Modifications"
++     means any of the following:
++ .
++     (a) any file in Source Code Form that results from an addition to,
++         deletion from, or modification of the contents of Covered
++         Software; or
++ .
++     (b) any new file in Source Code Form that contains any Covered
++         Software.
++ .
++ 1.11. "Patent Claims" of a Contributor
++     means any patent claim(s), including without limitation, method,
++     process, and apparatus claims, in any patent Licensable by such
++     Contributor that would be infringed, but for the grant of the
++     License, by the making, using, selling, offering for sale, having
++     made, import, or transfer of either its Contributions or its
++     Contributor Version.
++ .
++ 1.12. "Secondary License"
++     means either the GNU General Public License, Version 2.0, the GNU
++     Lesser General Public License, Version 2.1, the GNU Affero General
++     Public License, Version 3.0, or any later versions of those
++     licenses.
++ .
++ 1.13. "Source Code Form"
++     means the form of the work preferred for making modifications.
++ .
++ 1.14. "You" (or "Your")
++     means an individual or a legal entity exercising rights under this
++     License. For legal entities, "You" includes any entity that
++     controls, is controlled by, or is under common control with You. For
++     purposes of this definition, "control" means (a) the power, direct
++     or indirect, to cause the direction or management of such entity,
++     whether by contract or otherwise, or (b) ownership of more than
++     fifty percent (50%) of the outstanding shares or beneficial
++     ownership of such entity.
++ .
++ 2. License Grants and Conditions
++ --------------------------------
++ .
++ 2.1. Grants
++ .
++ Each Contributor hereby grants You a world-wide, royalty-free,
++ non-exclusive license:
++ .
++ (a) under intellectual property rights (other than patent or trademark)
++     Licensable by such Contributor to use, reproduce, make available,
++     modify, display, perform, distribute, and otherwise exploit its
++     Contributions, either on an unmodified basis, with Modifications, or
++     as part of a Larger Work; and
++ .
++ (b) under Patent Claims of such Contributor to make, use, sell, offer
++     for sale, have made, import, and otherwise transfer either its
++     Contributions or its Contributor Version.
++ .
++ 2.2. Effective Date
++ .
++ The licenses granted in Section 2.1 with respect to any Contribution
++ become effective for each Contribution on the date the Contributor first
++ distributes such Contribution.
++ .
++ 2.3. Limitations on Grant Scope
++ .
++ The licenses granted in this Section 2 are the only rights granted under
++ this License. No additional rights or licenses will be implied from the
++ distribution or licensing of Covered Software under this License.
++ Notwithstanding Section 2.1(b) above, no patent license is granted by a
++ Contributor:
++ .
++ (a) for any code that a Contributor has removed from Covered Software;
++     or
++ .
++ (b) for infringements caused by: (i) Your and any other third party's
++     modifications of Covered Software, or (ii) the combination of its
++     Contributions with other software (except as part of its Contributor
++     Version); or
++ .
++ (c) under Patent Claims infringed by Covered Software in the absence of
++     its Contributions.
++ .
++ This License does not grant any rights in the trademarks, service marks,
++ or logos of any Contributor (except as may be necessary to comply with
++ the notice requirements in Section 3.4).
++ .
++ 2.4. Subsequent Licenses
++ .
++ No Contributor makes additional grants as a result of Your choice to
++ distribute the Covered Software under a subsequent version of this
++ License (see Section 10.2) or under the terms of a Secondary License (if
++ permitted under the terms of Section 3.3).
++ .
++ 2.5. Representation
++ .
++ Each Contributor represents that the Contributor believes its
++ Contributions are its original creation(s) or it has sufficient rights
++ to grant the rights to its Contributions conveyed by this License.
++ .
++ 2.6. Fair Use
++ .
++ This License is not intended to limit any rights You have under
++ applicable copyright doctrines of fair use, fair dealing, or other
++ equivalents.
++ .
++ 2.7. Conditions
++ .
++ Sections 3.1, 3.2, 3.3, and 3.4 are conditions of the licenses granted
++ in Section 2.1.
++ .
++ 3. Responsibilities
++ -------------------
++ .
++ 3.1. Distribution of Source Form
++ .
++ All distribution of Covered Software in Source Code Form, including any
++ Modifications that You create or to which You contribute, must be under
++ the terms of this License. You must inform recipients that the Source
++ Code Form of the Covered Software is governed by the terms of this
++ License, and how they can obtain a copy of this License. You may not
++ attempt to alter or restrict the recipients' rights in the Source Code
++ Form.
++ .
++ 3.2. Distribution of Executable Form
++ .
++ If You distribute Covered Software in Executable Form then:
++ .
++ (a) such Covered Software must also be made available in Source Code
++     Form, as described in Section 3.1, and You must inform recipients of
++     the Executable Form how they can obtain a copy of such Source Code
++     Form by reasonable means in a timely manner, at a charge no more
++     than the cost of distribution to the recipient; and
++ .
++ (b) You may distribute such Executable Form under the terms of this
++     License, or sublicense it under different terms, provided that the
++     license for the Executable Form does not attempt to limit or alter
++     the recipients' rights in the Source Code Form under this License.
++ .
++ 3.3. Distribution of a Larger Work
++ .
++ You may create and distribute a Larger Work under terms of Your choice,
++ provided that You also comply with the requirements of this License for
++ the Covered Software. If the Larger Work is a combination of Covered
++ Software with a work governed by one or more Secondary Licenses, and the
++ Covered Software is not Incompatible With Secondary Licenses, this
++ License permits You to additionally distribute such Covered Software
++ under the terms of such Secondary License(s), so that the recipient of
++ the Larger Work may, at their option, further distribute the Covered
++ Software under the terms of either this License or such Secondary
++ License(s).
++ .
++ 3.4. Notices
++ .
++ You may not remove or alter the substance of any license notices
++ (including copyright notices, patent notices, disclaimers of warranty,
++ or limitations of liability) contained within the Source Code Form of
++ the Covered Software, except that You may alter any license notices to
++ the extent required to remedy known factual inaccuracies.
++ .
++ 3.5. Application of Additional Terms
++ .
++ You may choose to offer, and to charge a fee for, warranty, support,
++ indemnity or liability obligations to one or more recipients of Covered
++ Software. However, You may do so only on Your own behalf, and not on
++ behalf of any Contributor. You must make it absolutely clear that any
++ such warranty, support, indemnity, or liability obligation is offered by
++ You alone, and You hereby agree to indemnify every Contributor for any
++ liability incurred by such Contributor as a result of warranty, support,
++ indemnity or liability terms You offer. You may include additional
++ disclaimers of warranty and limitations of liability specific to any
++ jurisdiction.
++ .
++ 4. Inability to Comply Due to Statute or Regulation
++ ---------------------------------------------------
++ .
++ If it is impossible for You to comply with any of the terms of this
++ License with respect to some or all of the Covered Software due to
++ statute, judicial order, or regulation then You must: (a) comply with
++ the terms of this License to the maximum extent possible; and (b)
++ describe the limitations and the code they affect. Such description must
++ be placed in a text file included with all distributions of the Covered
++ Software under this License. Except to the extent prohibited by statute
++ or regulation, such description must be sufficiently detailed for a
++ recipient of ordinary skill to be able to understand it.
++ .
++ 5. Termination
++ --------------
++ .
++ 5.1. The rights granted under this License will terminate automatically
++ if You fail to comply with any of its terms. However, if You become
++ compliant, then the rights granted under this License from a particular
++ Contributor are reinstated (a) provisionally, unless and until such
++ Contributor explicitly and finally terminates Your grants, and (b) on an
++ ongoing basis, if such Contributor fails to notify You of the
++ non-compliance by some reasonable means prior to 60 days after You have
++ come back into compliance. Moreover, Your grants from a particular
++ Contributor are reinstated on an ongoing basis if such Contributor
++ notifies You of the non-compliance by some reasonable means, this is the
++ first time You have received notice of non-compliance with this License
++ from such Contributor, and You become compliant prior to 30 days after
++ Your receipt of the notice.
++ .
++ 5.2. If You initiate litigation against any entity by asserting a patent
++ infringement claim (excluding declaratory judgment actions,
++ counter-claims, and cross-claims) alleging that a Contributor Version
++ directly or indirectly infringes any patent, then the rights granted to
++ You by any and all Contributors for the Covered Software under Section
++ 2.1 of this License shall terminate.
++ .
++ 5.3. In the event of termination under Sections 5.1 or 5.2 above, all
++ end user license agreements (excluding distributors and resellers) which
++ have been validly granted by You or Your distributors under this License
++ prior to termination shall survive termination.
++ .
++ ************************************************************************
++ *                                                                      *
++ *  6. Disclaimer of Warranty                                           *
++ *  -------------------------                                           *
++ *                                                                      *
++ *  Covered Software is provided under this License on an "as is"       *
++ *  basis, without warranty of any kind, either expressed, implied, or  *
++ *  statutory, including, without limitation, warranties that the       *
++ *  Covered Software is free of defects, merchantable, fit for a        *
++ *  particular purpose or non-infringing. The entire risk as to the     *
++ *  quality and performance of the Covered Software is with You.        *
++ *  Should any Covered Software prove defective in any respect, You     *
++ *  (not any Contributor) assume the cost of any necessary servicing,   *
++ *  repair, or correction. This disclaimer of warranty constitutes an   *
++ *  essential part of this License. No use of any Covered Software is   *
++ *  authorized under this License except under this disclaimer.         *
++ *                                                                      *
++ ************************************************************************
++ .
++ ************************************************************************
++ *                                                                      *
++ *  7. Limitation of Liability                                          *
++ *  --------------------------                                          *
++ *                                                                      *
++ *  Under no circumstances and under no legal theory, whether tort      *
++ *  (including negligence), contract, or otherwise, shall any           *
++ *  Contributor, or anyone who distributes Covered Software as          *
++ *  permitted above, be liable to You for any direct, indirect,         *
++ *  special, incidental, or consequential damages of any character      *
++ *  including, without limitation, damages for lost profits, loss of    *
++ *  goodwill, work stoppage, computer failure or malfunction, or any    *
++ *  and all other commercial damages or losses, even if such party      *
++ *  shall have been informed of the possibility of such damages. This   *
++ *  limitation of liability shall not apply to liability for death or   *
++ *  personal injury resulting from such party's negligence to the       *
++ *  extent applicable law prohibits such limitation. Some               *
++ *  jurisdictions do not allow the exclusion or limitation of           *
++ *  incidental or consequential damages, so this exclusion and          *
++ *  limitation may not apply to You.                                    *
++ *                                                                      *
++ ************************************************************************
++ .
++ 8. Litigation
++ -------------
++ .
++ Any litigation relating to this License may be brought only in the
++ courts of a jurisdiction where the defendant maintains its principal
++ place of business and such litigation shall be governed by laws of that
++ jurisdiction, without reference to its conflict-of-law provisions.
++ Nothing in this Section shall prevent a party's ability to bring
++ cross-claims or counter-claims.
++ .
++ 9. Miscellaneous
++ ----------------
++ .
++ This License represents the complete agreement concerning the subject
++ matter hereof. If any provision of this License is held to be
++ unenforceable, such provision shall be reformed only to the extent
++ necessary to make it enforceable. Any law or regulation which provides
++ that the language of a contract shall be construed against the drafter
++ shall not be used to construe this License against a Contributor.
++ .
++ 10. Versions of the License
++ ---------------------------
++ .
++ 10.1. New Versions
++ .
++ Mozilla Foundation is the license steward. Except as provided in Section
++ 10.3, no one other than the license steward has the right to modify or
++ publish new versions of this License. Each version will be given a
++ distinguishing version number.
++ .
++ 10.2. Effect of New Versions
++ .
++ You may distribute the Covered Software under the terms of the version
++ of the License under which You originally received the Covered Software,
++ or under the terms of any subsequent version published by the license
++ steward.
++ .
++ 10.3. Modified Versions
++ .
++ If you create software not governed by this License, and you want to
++ create a new license for such software, you may create and use a
++ modified version of this License if you rename the license and remove
++ any references to the name of the license steward (except to note that
++ such modified license differs from this License).
++ .
++ 10.4. Distributing Source Code Form that is Incompatible With Secondary
++ Licenses
++ .
++ If You choose to distribute Source Code Form that is Incompatible With
++ Secondary Licenses under the terms of this version of the License, the
++ notice described in Exhibit B of this License must be attached.
++ .
++ Exhibit A - Source Code Form License Notice
++ -------------------------------------------
++ .
++   This Source Code Form is subject to the terms of the Mozilla Public
++   License, v. 2.0. If a copy of the MPL was not distributed with this
++   file, You can obtain one at http://mozilla.org/MPL/2.0/.
++ .
++ If it is not possible or desirable to put the notice in a particular
++ file, then You may include the notice in a location (such as a LICENSE
++ file in a relevant directory) where a recipient would be likely to look
++ for such a notice.
++ .
++ You may add additional accurate notices of copyright ownership.
++ .
++ Exhibit B - "Incompatible With Secondary Licenses" Notice
++ ---------------------------------------------------------
++ .
++   This Source Code Form is "Incompatible With Secondary Licenses", as
++   defined by the Mozilla Public License, v. 2.0.
++
++License: OFL-1.1
++ PREAMBLE
++ The goals of the Open Font License (OFL) are to stimulate worldwide
++ development of collaborative font projects, to support the font creation
++ efforts of academic and linguistic communities, and to provide a free and
++ open framework in which fonts may be shared and improved in partnership
++ with others.
++ .
++ The OFL allows the licensed fonts to be used, studied, modified and
++ redistributed freely as long as they are not sold by themselves. The
++ fonts, including any derivative works, can be bundled, embedded,
++ redistributed and/or sold with any software provided that any reserved
++ names are not used by derivative works. The fonts and derivatives,
++ however, cannot be released under any other type of license. The
++ requirement for fonts to remain under this license does not apply
++ to any document created using the fonts or their derivatives.
++ .
++ DEFINITIONS
++ "Font Software" refers to the set of files released by the Copyright
++ Holder(s) under this license and clearly marked as such. This may
++ include source files, build scripts and documentation.
++ .
++ "Reserved Font Name" refers to any names specified as such after the
++ copyright statement(s).
++ .
++ "Original Version" refers to the collection of Font Software components as
++ distributed by the Copyright Holder(s).
++ .
++ "Modified Version" refers to any derivative made by adding to, deleting,
++ or substituting -- in part or in whole -- any of the components of the
++ Original Version, by changing formats or by porting the Font Software to a
++ new environment.
++ .
++ "Author" refers to any designer, engineer, programmer, technical
++ writer or other person who contributed to the Font Software.
++ .
++ PERMISSION & CONDITIONS
++ Permission is hereby granted, free of charge, to any person obtaining
++ a copy of the Font Software, to use, study, copy, merge, embed, modify,
++ redistribute, and sell modified and unmodified copies of the Font
++ Software, subject to the following conditions:
++ .
++ 1) Neither the Font Software nor any of its individual components,
++ in Original or Modified Versions, may be sold by itself.
++ .
++ 2) Original or Modified Versions of the Font Software may be bundled,
++ redistributed and/or sold with any software, provided that each copy
++ contains the above copyright notice and this license. These can be
++ included either as stand-alone text files, human-readable headers or
++ in the appropriate machine-readable metadata fields within text or
++ binary files as long as those fields can be easily viewed by the user.
++ .
++ 3) No Modified Version of the Font Software may use the Reserved Font
++ Name(s) unless explicit written permission is granted by the corresponding
++ Copyright Holder. This restriction only applies to the primary font name as
++ presented to the users.
++ .
++ 4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
++ Software shall not be used to promote, endorse or advertise any
++ Modified Version, except to acknowledge the contribution(s) of the
++ Copyright Holder(s) and the Author(s) or with their explicit written
++ permission.
++ .
++ 5) The Font Software, modified or unmodified, in part or in whole,
++ must be distributed entirely under this license, and must not be
++ distributed under any other license. The requirement for fonts to
++ remain under this license does not apply to any document created
++ using the Font Software.
++ .
++ TERMINATION
++ This license becomes null and void if any of the above conditions are
++ not met.
++ .
++ DISCLAIMER
++ THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++ EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
++ MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
++ OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
++ COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
++ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE.
++
++License: Unlicense
++ This is free and unencumbered software released into the public domain.
++ .
++ Anyone is free to copy, modify, publish, use, compile, sell, or
++ distribute this software, either in source code form or as a compiled
++ binary, for any purpose, commercial or non-commercial, and by any
++ means.
++ .
++ In jurisdictions that recognize copyright laws, the author or authors
++ of this software dedicate any and all copyright interest in the
++ software to the public domain. We make this dedication for the benefit
++ of the public at large and to the detriment of our heirs and
++ successors. We intend this dedication to be an overt act of
++ relinquishment in perpetuity of all present and future rights to this
++ software under copyright law.
++ .
++ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++ EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
++ MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
++ IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
++ OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
++ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
++ OTHER DEALINGS IN THE SOFTWARE.
++ .
++ For more information, please refer to <https://unlicense.org/>
++
++License: Zlib
++ This software is provided 'as-is', without any express or implied
++ warranty.  In no event will the authors be held liable for any damages
++ arising from the use of this software.
++ .
++ Permission is granted to anyone to use this software for any purpose,
++ including commercial applications, and to alter it and redistribute it
++ freely, subject to the following restrictions:
++ .
++ 1. The origin of this software must not be misrepresented; you must not
++    claim that you wrote the original software. If you use this software
++    in a product, an acknowledgment in the product documentation would be
++    appreciated but is not required.
++ 2. Altered source versions must be plainly marked as such, and must not be
++    misrepresented as being the original software.
++ 3. This notice may not be removed or altered from any source distribution.
+diff --git a/click/licenses/GODOT-LICENSE.txt b/click/licenses/GODOT-LICENSE.txt
+new file mode 100644
+index 0000000..0e3ba08
+--- /dev/null
++++ b/click/licenses/GODOT-LICENSE.txt
+@@ -0,0 +1,20 @@
++Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md).
++Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+diff --git a/click/manifest.json b/click/manifest.json
+index 12031a4..367fe3f 100644
+--- a/click/manifest.json
++++ b/click/manifest.json
+@@ -1,7 +1,7 @@
+ {
+     "architecture": "@CLICK_ARCH@",
+-    "description": "An open source mobile game made with Godot.",
+-    "framework": "ubuntu-sdk-20.04",
++    "description": "A one-touch arcade game about jumping between rings.",
++    "framework": "@CLICK_FRAMEWORK@",
+     "hooks": {
+         "circlejump": {
+             "apparmor": "circlejump.apparmor",
+@@ -11,5 +11,5 @@
+     "maintainer": "Abdurrahmaan Iqbal <abdurrahmaaniqbal@hotmail.com>",
+     "name": "circlejump.abmyii",
+     "title": "Circle Jump",
+-    "version": "2.0.0"
++    "version": "2.1.0"
+ }
+diff --git a/click/start-circle-jump b/click/start-circle-jump
+new file mode 100755
+index 0000000..47073c6
+--- /dev/null
++++ b/click/start-circle-jump
+@@ -0,0 +1,8 @@
++#!/bin/sh
++set -eu
++
++if [ -n "${XDG_CACHE_HOME:-}" ]; then
++    export MESA_SHADER_CACHE_DIR="$XDG_CACHE_HOME/circlejump.abmyii"
++fi
++
++exec circle-jump --main-pack circle_jump.pck --fullscreen "$@"
+diff --git a/clickable.yaml b/clickable.yaml
+index 4630c09..8f3e22f 100644
+--- a/clickable.yaml
++++ b/clickable.yaml
+@@ -1,16 +1,25 @@
+-clickable_minimum_required: 8.0.0
+-framework: ubuntu-sdk-20.04
++clickable_minimum_required: 8.10.0
++framework: ubuntu-touch-24.04-1.x
+ 
+ builder: custom
+-build: echo 'Using prebuilt package "circle_jump.pck" at the root directory of this project.'
++build: '"${ROOT}/scripts/build-game.sh"'
+ 
+-install_bin:
+-- /opt/godot/godot
+-install_lib:
+-- /opt/sdl/*so*
++dependencies_host:
++- curl
++- unzip
++- xvfb
++- xauth
+ 
++install_bin:
++- ${BUILD_DIR}/circle-jump
+ install_root_data:
+-- click/*
+-- circle_jump.pck
++- click/manifest.json
++- click/circlejump.apparmor
++- click/circlejump.desktop
++- click/start-circle-jump
++- click/icon.png
++- click/licenses
++- circle_jump/LICENSE
++- ${BUILD_DIR}/circle_jump.pck
+ 
+-kill: godot
++kill: circle-jump
+diff --git a/scripts/build-game.sh b/scripts/build-game.sh
+new file mode 100755
+index 0000000..21a048c
+--- /dev/null
++++ b/scripts/build-game.sh
+@@ -0,0 +1,68 @@
++#!/bin/sh
++set -eu
++
++project_dir=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
++build_dir=${1:-"${BUILD_DIR:?Set BUILD_DIR or pass an output directory}"}
++target_arch=${2:-"${ARCH:?Set ARCH or pass arm64 or amd64}"}
++mkdir -p "$build_dir"
++build_dir=$(CDPATH= cd -- "$build_dir" && pwd)
++cache=${CIRCLE_JUMP_GODOT_CACHE:-"$build_dir/godot-downloads"}
++mkdir -p "$cache"
++
++release=3.6.2-stable
++assets="https://github.com/godotengine/godot-builds/releases/download/$release"
++templates="Godot_v${release}_export_templates.tpz"
++templates_hash=11609918871f773b5945285ab24bb516af332afa3d3185bf65e51bab81195d4aec9fd235576771e4f08e5d8e4995ccce7f6f97162c56ad95171b661dd10aa08c
++
++download() {
++    filename=$1
++    checksum=$2
++    if ! printf '%s  %s\n' "$checksum" "$cache/$filename" | sha512sum -c --status; then
++        curl --fail --location --retry 3 "$assets/$filename" -o "$cache/$filename.tmp"
++        printf '%s  %s\n' "$checksum" "$cache/$filename.tmp" | sha512sum -c
++        mv -f "$cache/$filename.tmp" "$cache/$filename"
++    fi
++}
++
++case "$target_arch" in
++    arm64) template=linux_x11_arm64_release ;;
++    amd64) template=linux_x11_64_release ;;
++    *) echo "Unsupported Circle Jump target: $target_arch" >&2; exit 1 ;;
++esac
++
++case "$(uname -m)" in
++    x86_64)
++        editor="Godot_v${release}_linux_headless.64"
++        editor_hash=674dd18e89d4eaac62d83346776133abf987b6e85dad9b6842bd5f574d954c6f2774e9f527d4b763ba9f4765ee0c427b58dcadf96cd8da09ac8fae0ec08f3693
++        ;;
++    aarch64)
++        editor="Godot_v${release}_linux.arm64"
++        editor_hash=5c1bdeeb3b0fd024604e14046179b34b31b3629ae77f97f4fcad634c5aad2ce93366410238b1f571d21c6973fc19744e0babc36bf10c70492934e7928f819c18
++        ;;
++    *) echo "Run the package build inside the Linux Clickable SDK." >&2; exit 1 ;;
++esac
++
++download "$editor.zip" "$editor_hash"
++download "$templates" "$templates_hash"
++unzip -p "$cache/$editor.zip" "$editor" > "$build_dir/godot-editor"
++chmod 755 "$build_dir/godot-editor"
++
++# Use a private project copy so parallel builds never share import caches.
++source_dir="$build_dir/project"
++mkdir -p "$source_dir"
++cp "$project_dir/circle_jump/"*.gd "$project_dir/circle_jump/Main.tscn" \
++    "$project_dir/circle_jump/project.godot" "$project_dir/circle_jump/export_presets.cfg" \
++    "$project_dir/circle_jump/cj_icon_64.png" "$source_dir/"
++cp -R "$project_dir/circle_jump/assets" "$project_dir/circle_jump/objects" \
++    "$project_dir/circle_jump/UI" "$source_dir/"
++
++if [ "$(uname -m)" = aarch64 ]; then
++    set -- xvfb-run -a "$build_dir/godot-editor" --no-window --audio-driver Dummy
++else
++    set -- "$build_dir/godot-editor"
++fi
++"$@" --path "$source_dir" --export-pack "Ubuntu Touch" "$build_dir/circle_jump.pck.tmp.pck"
++unzip -p "$cache/$templates" "templates/$template" > "$build_dir/circle-jump.tmp"
++chmod 755 "$build_dir/circle-jump.tmp"
++mv -f "$build_dir/circle-jump.tmp" "$build_dir/circle-jump"
++mv -f "$build_dir/circle_jump.pck.tmp.pck" "$build_dir/circle_jump.pck"
+-- 
+2.54.0 (Apple Git-157)
+
+
+From 9c53bf279d577f26c28ac05d8f04f8a7a979d0a7 Mon Sep 17 00:00:00 2001
+From: Codex <codex@local.invalid>
+Date: Mon, 14 Dec 2026 00:05:07 +0300
+Subject: [PATCH 2/2] Brand Circle Jump Pulse for its 0.0.1 alpha release
+
+---
+ LICENSE                         |  21 +++++++++++++++++++++
+ README.md                       |  19 ++++++++++++++-----
+ circle_jump/UI/AboutScreen.tscn |  23 ++++++++---------------
+ circle_jump/UI/TitleScreen.tscn |   6 ++++++
+ circle_jump/cj_icon_64.png      | Bin 6802 -> 3989 bytes
+ circle_jump/project.godot       |   4 ++--
+ circle_jump/settings.gd         |   2 +-
+ click/circlejump.desktop        |   2 +-
+ click/icon.png                  | Bin 5308 -> 30140 bytes
+ click/manifest.json             |  10 +++++-----
+ click/start-circle-jump         |   2 +-
+ clickable.yaml                  |   4 ++--
+ scripts/build-game.sh           |   2 ++
+ 13 files changed, 63 insertions(+), 32 deletions(-)
+
+diff --git a/LICENSE b/LICENSE
+new file mode 100644
+index 0000000..75750ce
+--- /dev/null
++++ b/LICENSE
+@@ -0,0 +1,21 @@
++MIT License
++
++Copyright (c) 2019 KidsCanCode
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+diff --git a/README.md b/README.md
+index 22da0ab..4c0fac6 100644
+--- a/README.md
++++ b/README.md
+@@ -1,8 +1,17 @@
+-# Circle Jump for Ubuntu Touch
++# Circle Jump Pulse
+ 
+-Circle Jump is a one-touch arcade game by [KidsCanCode](https://github.com/kidscancode/circle_jump), with an Ubuntu Touch port by Abdurrahmaan Iqbal and contributors. Time your jumps to land on the next ring. Quick landings raise the score multiplier. Complete an orbit and the multiplier returns to 1×. Rings with a countdown end the run after three laps.
++![Circle Jump Pulse icon](click/icon.png)
+ 
+-Version 2.1.0 uses Godot 3.6.2 in GLES2 mode and launches through Lomiri's XWayland integration. It targets the Ubuntu Touch 24.04-1.x Click framework and the 24.04-2.x series. Use 24.04-1.3 or later on the 1.x series for the X11 application launch improvements. The ARM64 build was installed and tested on an Ubuntu Touch 24.04-2.x PDK image. [UBports 24.04-1.3 release notes](https://ubports.com/blog/ubports-news-1/ubuntu-touch-24-04-1-3-release-and-updates-on-ubuntu-touch-24-04-2-0-3996) · [24.04-2.x app compatibility](https://forums.ubports.com/topic/12474/changes-in-ubuntu-touch-24.04-2.0-for-app-developers)
++**Circle Jump Pulse** is a community fork for Ubuntu Touch. Tap when the ship points toward the next ring. Quick landings raise the score multiplier. Complete an orbit and the multiplier returns to 1×. Rings with a countdown end the run after three laps.
++
++## Credits
++
++- **Original game by KidsCanCode.** [Original Circle Jump source code](https://github.com/kidscancode/circle_jump)
++- **Original Ubuntu Touch port by Abdurrahmaan Iqbal (abmyii) and contributors.** [Ubuntu Touch port source code](https://gitlab.com/abmyii/ubports-circle-jump)
++
++## 0.0.1 alpha
++
++This edition uses Godot 3.6.2 in GLES2 mode and launches through Lomiri's XWayland integration. It targets Ubuntu Touch 24.04-1.3 and newer 24.04-1.x releases, as well as 24.04-2.x. The ARM64 build was installed and tested on a 24.04-2.x PDK image. [UBports 24.04-1.3 release notes](https://ubports.com/blog/ubports-news-1/ubuntu-touch-24-04-1-3-release-and-updates-on-ubuntu-touch-24-04-2-0-3996) · [24.04-2.x app compatibility](https://forums.ubports.com/topic/12474/changes-in-ubuntu-touch-24.04-2.0-for-app-developers)
+ 
+ ## Build a Click
+ 
+@@ -13,10 +22,10 @@ clickable build --arch arm64
+ clickable build --arch amd64
+ ```
+ 
+-Find the packages under `build/*/app/`. Run `clickable install --arch arm64` with an ARM64 phone or emulator connected through ADB. For a desktop preview, open `circle_jump/project.godot` in Godot 3.6.2. Click, tap or press Space to jump. Pause from the game screen or with Escape.
++Find the packages under `build/*/app/`. The source code is distributed under the [MIT License](LICENSE). Run `clickable install --arch arm64` with an ARM64 phone or emulator connected through ADB. For a desktop preview, open `circle_jump/project.godot` in Godot 3.6.2. Click, tap or press Space to jump. Pause from the game screen or with Escape.
+ 
+ The first package build downloads the Godot editor and release templates from the official Godot release, verifies their SHA-512 digests and exports the game pack from source. Set `CIRCLE_JUMP_GODOT_CACHE` to a directory inside the checkout to reuse downloads across clean builds and architectures.
+ 
+ ## Saved scores and settings
+ 
+-The package keeps the original application ID. On Ubuntu Touch, saved games use `~/.local/share/circlejump.abmyii/` so they can be written under Click confinement. If you have an older `highscores.save` or `settings.save` backup, copy it into that directory while the game is closed. Standalone installations also look for saves in the original Godot project data directory.
++This fork installs separately under `circlejumppulse.sovadev`. On Ubuntu Touch, it keeps saves in `~/.local/share/circlejumppulse.sovadev/`. If you have an older `highscores.save` or `settings.save` backup, copy it into that directory while the game is closed. Standalone installations also look for saves in the original Godot project data directory.
+diff --git a/circle_jump/UI/AboutScreen.tscn b/circle_jump/UI/AboutScreen.tscn
+index 2046148..05c92fb 100644
+--- a/circle_jump/UI/AboutScreen.tscn
++++ b/circle_jump/UI/AboutScreen.tscn
+@@ -46,26 +46,19 @@ custom_styles/focus = SubResource( 1 )
+ custom_styles/normal = SubResource( 2 )
+ custom_fonts/normal_font = SubResource( 3 )
+ bbcode_enabled = true
+-bbcode_text = "[center][b]Circle Jump[/b][/center]
++bbcode_text = "[center][b]Circle Jump Pulse[/b][/center]
+ 
+-An open-source arcade game by KidsCanCode. This edition continues the Ubuntu Touch port by Abdurrahmaan Iqbal and contributors.
++A community fork of Circle Jump for Ubuntu Touch.
+ 
+-[url=https://github.com/kidscancode/circle_jump]Circle Jump Source[/url]
++Original game by KidsCanCode.
++[url=https://github.com/kidscancode/circle_jump]Original game source code[/url]
+ 
+-Copyright © 2019, 2020 KidsCanCode
++Original Ubuntu Touch port by Abdurrahmaan Iqbal (abmyii) and contributors.
++[url=https://gitlab.com/abmyii/ubports-circle-jump]Original Ubuntu Touch port source code[/url]
+ 
+-[url=https://github.com/kidscancode/circle_jump/blob/master/LICENSE]License Information[/url]"
+-text = "Circle Jump
++[url=https://github.com/SovaDevLabs/circle-jump-pulse]Circle Jump Pulse source code[/url]
+ 
+-
+-
+-An open-source arcade game by KidsCanCode. This edition continues the Ubuntu Touch port by Abdurrahmaan Iqbal and contributors.
+-
+-Circle Jump Source
+-
+-Copyright © 2019, 2020 KidsCanCode
+-
+-License Information"
++Copyright © 2019, 2020 KidsCanCode. Released under the MIT license."
+ 
+ [node name="CenterContainer" type="CenterContainer" parent="MarginContainer/VBoxContainer2" index="1"]
+ margin_top = 704.0
+diff --git a/circle_jump/UI/TitleScreen.tscn b/circle_jump/UI/TitleScreen.tscn
+index 2abca4f..6918b73 100644
+--- a/circle_jump/UI/TitleScreen.tscn
++++ b/circle_jump/UI/TitleScreen.tscn
+@@ -43,6 +43,12 @@ custom_fonts/font = SubResource( 1 )
+ text = "Jump"
+ align = 1
+ 
++[node name="Edition" type="Label" parent="MarginContainer/VBoxContainer/Title"]
++custom_fonts/font = SubResource( 3 )
++custom_colors/font_color = Color( 0.76, 0.81, 0.91, 1 )
++text = "P U L S E"
++align = 1
++
+ [node name="Best" type="Label" parent="MarginContainer/VBoxContainer"]
+ custom_fonts/font = SubResource( 3 )
+ text = "BEST  0"
+diff --git a/circle_jump/cj_icon_64.png b/circle_jump/cj_icon_64.png
+index 5328527..4d298e5 100644
+Binary files a/circle_jump/cj_icon_64.png and b/circle_jump/cj_icon_64.png differ
+diff --git a/circle_jump/project.godot b/circle_jump/project.godot
+index 20087d2..07e93e2 100644
+--- a/circle_jump/project.godot
++++ b/circle_jump/project.godot
+@@ -10,9 +10,9 @@ config_version=4
+ 
+ [application]
+ 
+-config/name="Circle Jump"
++config/name="Circle Jump Pulse"
+ config/use_custom_user_dir=true
+-config/custom_user_dir_name="circlejump.abmyii"
++config/custom_user_dir_name="circlejumppulse.sovadev"
+ run/main_scene="res://Main.tscn"
+ config/icon="res://cj_icon_64.png"
+ config/quit_on_go_back=false
+diff --git a/circle_jump/settings.gd b/circle_jump/settings.gd
+index df6287a..a8b0415 100644
+--- a/circle_jump/settings.gd
++++ b/circle_jump/settings.gd
+@@ -14,7 +14,7 @@ const THEME_NAMES = {
+ 
+ var enable_sound = false
+ var enable_music = false
+-var selected_theme = "NEON1"
++var selected_theme = "PULSE"
+ var theme
+ var circles_per_level = 5
+ 
+diff --git a/click/circlejump.desktop b/click/circlejump.desktop
+index cefd732..4a1a660 100644
+--- a/click/circlejump.desktop
++++ b/click/circlejump.desktop
+@@ -1,5 +1,5 @@
+ [Desktop Entry]
+-Name=Circle Jump
++Name=Circle Jump Pulse
+ Comment=Jump between rings and keep your streak alive
+ Exec=./start-circle-jump
+ Icon=icon.png
+diff --git a/click/icon.png b/click/icon.png
+index 06c71cb..bb80485 100644
+Binary files a/click/icon.png and b/click/icon.png differ
+diff --git a/click/manifest.json b/click/manifest.json
+index 367fe3f..64a1b00 100644
+--- a/click/manifest.json
++++ b/click/manifest.json
+@@ -1,6 +1,6 @@
+ {
+     "architecture": "@CLICK_ARCH@",
+-    "description": "A one-touch arcade game about jumping between rings.",
++    "description": "A one-touch arcade game. Community fork of Circle Jump by KidsCanCode.",
+     "framework": "@CLICK_FRAMEWORK@",
+     "hooks": {
+         "circlejump": {
+@@ -8,8 +8,8 @@
+             "desktop": "circlejump.desktop"
+         }
+     },
+-    "maintainer": "Abdurrahmaan Iqbal <abdurrahmaaniqbal@hotmail.com>",
+-    "name": "circlejump.abmyii",
+-    "title": "Circle Jump",
+-    "version": "2.1.0"
++    "maintainer": "SovaDevLabs <76030464+SovaDevLabs@users.noreply.github.com>",
++    "name": "circlejumppulse.sovadev",
++    "title": "Circle Jump Pulse",
++    "version": "0.0.1-alpha"
+ }
+diff --git a/click/start-circle-jump b/click/start-circle-jump
+index 47073c6..b76043d 100755
+--- a/click/start-circle-jump
++++ b/click/start-circle-jump
+@@ -2,7 +2,7 @@
+ set -eu
+ 
+ if [ -n "${XDG_CACHE_HOME:-}" ]; then
+-    export MESA_SHADER_CACHE_DIR="$XDG_CACHE_HOME/circlejump.abmyii"
++    export MESA_SHADER_CACHE_DIR="$XDG_CACHE_HOME/circlejumppulse.sovadev"
+ fi
+ 
+ exec circle-jump --main-pack circle_jump.pck --fullscreen "$@"
+diff --git a/clickable.yaml b/clickable.yaml
+index 8f3e22f..8e8dc43 100644
+--- a/clickable.yaml
++++ b/clickable.yaml
+@@ -2,7 +2,7 @@ clickable_minimum_required: 8.10.0
+ framework: ubuntu-touch-24.04-1.x
+ 
+ builder: custom
+-build: '"${ROOT}/scripts/build-game.sh"'
++build: 'sh "${ROOT}/scripts/build-game.sh"'
+ 
+ dependencies_host:
+ - curl
+@@ -16,7 +16,7 @@ install_root_data:
+ - click/manifest.json
+ - click/circlejump.apparmor
+ - click/circlejump.desktop
+-- click/start-circle-jump
++- ${BUILD_DIR}/start-circle-jump
+ - click/icon.png
+ - click/licenses
+ - circle_jump/LICENSE
+diff --git a/scripts/build-game.sh b/scripts/build-game.sh
+index 21a048c..6bf24ef 100755
+--- a/scripts/build-game.sh
++++ b/scripts/build-game.sh
+@@ -66,3 +66,5 @@ unzip -p "$cache/$templates" "templates/$template" > "$build_dir/circle-jump.tmp
+ chmod 755 "$build_dir/circle-jump.tmp"
+ mv -f "$build_dir/circle-jump.tmp" "$build_dir/circle-jump"
+ mv -f "$build_dir/circle_jump.pck.tmp.pck" "$build_dir/circle_jump.pck"
++cp "$project_dir/click/start-circle-jump" "$build_dir/start-circle-jump"
++chmod 755 "$build_dir/start-circle-jump"
+-- 
+2.54.0 (Apple Git-157)
+

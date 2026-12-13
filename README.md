@@ -4,6 +4,10 @@
 
 **Circle Jump Pulse** is a community fork for Ubuntu Touch. Tap when the ship points toward the next ring. Quick landings raise the score multiplier. Complete an orbit and the multiplier returns to 1×. Rings with a countdown end the run after three laps.
 
+## Review the changes
+
+The GitHub release began as a source snapshot. [Review the two changesets against abmyii’s original port](review/README.md), or download the [complete Git history](https://github.com/SovaDevLabs/circle-jump-pulse/releases/download/v0.0.1-alpha/circle-jump-pulse-0.0.1-alpha-history.bundle).
+
 ## Credits
 
 - **Original game by KidsCanCode.** [Original Circle Jump source code](https://github.com/kidscancode/circle_jump)
