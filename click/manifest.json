@@ -1,0 +1,15 @@
+{
+    "architecture": "@CLICK_ARCH@",
+    "description": "A one-touch arcade game. Community fork of Circle Jump by KidsCanCode.",
+    "framework": "@CLICK_FRAMEWORK@",
+    "hooks": {
+        "circlejump": {
+            "apparmor": "circlejump.apparmor",
+            "desktop": "circlejump.desktop"
+        }
+    },
+    "maintainer": "SovaDevLabs <76030464+SovaDevLabs@users.noreply.github.com>",
+    "name": "circlejumppulse.sovadev",
+    "title": "Circle Jump Pulse",
+    "version": "0.0.1-alpha"
+}

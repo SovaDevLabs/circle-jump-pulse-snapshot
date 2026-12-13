@@ -1,0 +1,86 @@
+[gd_scene load_steps=7 format=2]
+
+[ext_resource path="res://UI/BaseScreen.gd" type="Script" id=1]
+[ext_resource path="res://assets/fonts/Xolonium-Regular.ttf" type="DynamicFontData" id=2]
+[ext_resource path="res://UI/MenuButton.tres" type="StyleBox" id=3]
+
+[sub_resource type="DynamicFont" id=1]
+size = 83
+font_data = ExtResource( 2 )
+
+[sub_resource type="DynamicFont" id=2]
+size = 26
+font_data = ExtResource( 2 )
+
+[sub_resource type="DynamicFont" id=3]
+size = 20
+font_data = ExtResource( 2 )
+
+[node name="TitleScreen" type="CanvasLayer"]
+script = ExtResource( 1 )
+
+[node name="MarginContainer" type="MarginContainer" parent="."]
+anchor_top = 0.5
+anchor_right = 1.0
+anchor_bottom = 0.5
+margin_left = 48.0
+margin_top = -294.0
+margin_right = -48.0
+
+[node name="VBoxContainer" type="VBoxContainer" parent="MarginContainer"]
+custom_constants/separation = 23
+
+[node name="Title" type="VBoxContainer" parent="MarginContainer/VBoxContainer"]
+custom_constants/separation = -20
+
+[node name="Circle" type="Label" parent="MarginContainer/VBoxContainer/Title"]
+custom_fonts/font = SubResource( 1 )
+text = "Circle"
+align = 1
+
+[node name="Jump" type="Label" parent="MarginContainer/VBoxContainer/Title"]
+custom_fonts/font = SubResource( 1 )
+text = "Jump"
+align = 1
+
+[node name="Edition" type="Label" parent="MarginContainer/VBoxContainer/Title"]
+custom_fonts/font = SubResource( 3 )
+custom_colors/font_color = Color( 0.76, 0.81, 0.91, 1 )
+text = "P U L S E"
+align = 1
+
+[node name="Best" type="Label" parent="MarginContainer/VBoxContainer"]
+custom_fonts/font = SubResource( 3 )
+text = "BEST  0"
+align = 1
+
+[node name="Play" type="Button" parent="MarginContainer/VBoxContainer" groups=["buttons"]]
+rect_min_size = Vector2( 0, 86 )
+custom_styles/normal = ExtResource( 3 )
+custom_fonts/font = SubResource( 2 )
+text = "Play"
+
+[node name="Actions" type="HBoxContainer" parent="MarginContainer/VBoxContainer"]
+custom_constants/separation = 12
+
+[node name="Settings" type="Button" parent="MarginContainer/VBoxContainer/Actions" groups=["buttons"]]
+rect_min_size = Vector2( 0, 62 )
+size_flags_horizontal = 3
+custom_styles/normal = ExtResource( 3 )
+custom_fonts/font = SubResource( 3 )
+text = "Settings"
+
+[node name="About" type="Button" parent="MarginContainer/VBoxContainer/Actions" groups=["buttons"]]
+rect_min_size = Vector2( 0, 62 )
+size_flags_horizontal = 3
+custom_styles/normal = ExtResource( 3 )
+custom_fonts/font = SubResource( 3 )
+text = "About"
+
+[node name="Hint" type="Label" parent="MarginContainer/VBoxContainer"]
+custom_colors/font_color = Color( 0.76, 0.81, 0.91, 1 )
+custom_fonts/font = SubResource( 3 )
+text = "Tap when the arrow points\ntoward the next ring."
+align = 1
+
+[node name="Tween" type="Tween" parent="."]
